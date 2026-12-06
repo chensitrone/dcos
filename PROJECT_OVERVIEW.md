@@ -1,6 +1,6 @@
 # Digital Court OS 项目总览
 
-> 最后刷新：2026-11-23（与当前源码和 `docs/status.md` 对齐）。
+> 最后刷新：2026-12-06（与当前公开仓源码、[docs/ARCHITECTURE_FDE.md](./docs/ARCHITECTURE_FDE.md) 及 [docs/mcp-bridge.md](./docs/mcp-bridge.md) 对齐）。
 
 ## 1. 定位与初心
 
@@ -70,7 +70,7 @@ Digital Court OS（DCOS）是一个**本地多 Agent 组织操作系统**，用�
 
 ## 6. Agent 接手导航
 
-1. 先读 [docs/status.md](./docs/status.md)（当前唯一真实状态与唯一 NEXT，保持在 200 行内）。
-2. 查看 [docs/task-board.md](./docs/task-board.md)（活跃小工单索引）。
-3. 改动 UI 遵守 [DESIGN.md](./DESIGN.md)；改动代码遵守 [AGENTS.md](./AGENTS.md)。
-4. 历史 P0–P6 详细门禁记录与 2026-08~2026-10-11 交接档案已完整归档在 `archive/` 目录。
+1. 先读 [docs/ARCHITECTURE_FDE.md](./docs/ARCHITECTURE_FDE.md)（FDE 技术架构白皮书：三面治理闭环、跨进程文件锁 + CAS 漂移防护与人类终审凭据物理隔离）。
+2. 阅读 [docs/mcp-bridge.md](./docs/mcp-bridge.md)（`dcos-bridge` 本地 MCP 桥接服务挂载配置与 Codex 御史台只读审查指南）。
+3. 查看 `data/court_board.json`（或启动后访问 `/collab`、`/court-board`）了解当前工单与治理队列状态。
+4. 改动 UI 遵守 [DESIGN.md](./DESIGN.md)；改动代码与提交规范遵守 [AGENTS.md](./AGENTS.md) 与 [CONTRIBUTING.md](./CONTRIBUTING.md)。

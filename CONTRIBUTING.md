@@ -31,18 +31,18 @@ To re-seed without starting the server: `npm run demo:seed`.
 
 ## Before you open a PR
 
-Run the same four checks CI runs (`.github/workflows/ci.yml`). All must pass:
+Run the exact three checks CI executes (`.github/workflows/ci.yml`). All three must pass:
 
 ```bash
 npm run typecheck      # tsc --noEmit
 npm run validate:board # validates data/court_board.json
-npm run lint           # eslint .
 npm test               # vitest run
 ```
 
-Useful extras:
+Optional local checks (not currently gated in CI):
 
 ```bash
+npm run lint           # eslint .
 npm run test:watch     # watch mode
 npm run build          # next build (runs validate:board as prebuild)
 ```

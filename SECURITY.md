@@ -30,7 +30,8 @@ without a distinct sign-off credential, that is a vulnerability.
 
 ### 2. The bridge is the write boundary
 
-`dcos-bridge` (`lib/mcp-bridge/`) evaluates every write. Read-only calls pass through;
+`dcos-bridge` (`lib/mcp-bridge/`) evaluates every write. Read-only calls take a lock-free
+read path (skipping file write locks and the Hold approval queue);
 writes resolve to a policy decision of `allow` or `escalate (Hold)`. Anything else is a
 **hard rejection** raised as `DcosBridgeError` *before* the underlying tool handler re-runs,
 so a refused mutation cannot partially apply.
@@ -60,6 +61,25 @@ An endpoint that persists without the gate is in scope.
 The server binds loopback, and forwarded-header handling is validated per hop rather than
 by trusting `X-Forwarded-For` on its own. If you can make a request appear local when it
 is not — including via forged forwarding headers — that is in scope.
+
+## Core security invariant test index / 核心安全不变量测试索引
+
+External reviewers can verify each claimed governance and isolation boundary directly against
+the Vitest suite:
+
+| Security Invariant / 核心不变量 | Test File(s) / 真实测试文件路径 | Verified Behaviour / 核验内容 |
+| :--- | :--- | :--- |
+| **CAS drift conflict & cross-process lock** (`expectedResourceHash` → `409 RESOURCE_DRIFT_CONFLICT`) | `tests/dcos-mcp-bridge.test.ts`, `tests/court-board-store.test.ts` | Rejects stale `expectedResourceHash` before write; detects external board drift while an item is in Hold; serializes concurrent updates without clobbering. |
+| **Credential-isolated `DCOS_HUMAN_SIGNOFF_TOKEN` & completion authority** | `tests/collab-board.test.ts`, `tests/dcos-mcp-bridge.test.ts`, `tests/court-board-completion-authority.test.ts` | Rejects missing or non-isolated `DCOS_HUMAN_SIGNOFF_TOKEN` (reusing `DCOS_WRITE_TOKEN` returns `403`); blocks `DCOS_WRITE_TOKEN` on `/api/collab/signoff`, `/api/collab/bridge-holds`, and `/api/human-intent-local-mvp/[runId]/decision`; prevents public `review_pending` / `needs_human → done` bypass. |
+| **Hold queue `patchedArgs` policy re-check** | `tests/dcos-mcp-bridge.test.ts` | Escalates high-risk/overwrite calls into Hold without touching disk; re-runs full `deny` boundaries on `patchedArgs` (e.g. blocks `../approved/` path traversal with `PATH_FORBIDDEN`) and enforces `expectedResourceHash` CAS on release. |
+| **`.demo-data/` sandbox isolation** (`npm run demo`) | `tests/demo-mode-isolation.test.ts` | Refuses to seed into production `data/`; runs end-to-end Hold `patchedArgs` CAS release and human sign-off in an isolated workspace while keeping `data/court_board.json` byte-for-byte untouched. |
+| **Operator cookie & forwarded-header hardening** | `tests/dcos-operator-auth.test.ts` | Enforces `Origin` header validation on cookie auth (ignoring spoofable `Sec-Fetch-Site`) and refuses forged `X-Forwarded-For` / `X-Forwarded-Host` localhost headers. |
+
+Run all core security invariant tests in one command:
+
+```bash
+npx vitest run tests/dcos-mcp-bridge.test.ts tests/collab-board.test.ts tests/demo-mode-isolation.test.ts tests/court-board-completion-authority.test.ts tests/court-board-store.test.ts tests/dcos-operator-auth.test.ts
+```
 
 ## Reporting a vulnerability
 
@@ -120,6 +140,8 @@ DCOS 是本地优先的控制平面，默认只绑 `127.0.0.1`。本项目承诺
    不静默覆盖；跨进程用 `wx` 原子锁。
 4. 默认 dry-run，只有显式开启 `DCOS_ALLOW_JSON_WRITE=true` 才落盘。
 5. 服务只绑回环，转发头逐跳校验，不单凭 `X-Forwarded-For` 判定本机。
+
+上述核心不变量（CAS 漂移冲突拦截、`DCOS_HUMAN_SIGNOFF_TOKEN` 凭据物理隔离、Hold 改参重检与 `.demo-data/` 演示数据隔离）均可直接通过上文「核心安全不变量测试索引」中的单测文件一键运行核验。
 
 漏洞上报请走 GitHub Private Vulnerability Reporting：
 <https://github.com/chensitrone/dcos/security/advisories/new>，**不要开公开 issue**。

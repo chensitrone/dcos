@@ -31,7 +31,7 @@ When you run multiple AI tools on the same repo (e.g., **Gemini** for architectu
 ## Core Capabilities / 核心能力
 
 - **Action Governance (`dcos-bridge`): `allow` / `escalate (Hold)` + hard-deny**
-  - Read-only queries pass through with `0ms` overhead.
+  - **Lock-free read path（无锁只读路径）**: Read-only queries bypass file write locks and the Hold approval queue（跳过文件写锁与 Hold 审批队列）.
   - Every write is evaluated against policy and resolves to **`allow`** or **`escalate (Hold)`**. Anything outside policy is a **hard rejection** raised as `DcosBridgeError` *before* the underlying tool handler re-runs, so a denied write can never partially apply.
 - **Cross-Process Lock & CAS Drift Guard**
   - Atomic `wx` file locking (`withFileLock()`) prevents concurrent write collisions.
@@ -50,7 +50,7 @@ Requires **Node.js 18+** (20+ recommended).
 
 ```bash
 git clone https://github.com/chensitrone/dcos.git
-cd digital-court-os
+cd dcos
 npm install
 npm run demo
 ```
