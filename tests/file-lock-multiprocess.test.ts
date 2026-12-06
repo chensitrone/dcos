@@ -4,6 +4,8 @@ import os from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 
+import { withFileLock } from "@/lib/mcp-bridge/governance"
+
 const REPO_ROOT = process.cwd()
 const TSX_CLI_PATH = path.resolve(REPO_ROOT, "node_modules", "tsx", "dist", "cli.mjs")
 const WORKER_SCRIPT_PATH = path.resolve(REPO_ROOT, "tests", "fixtures", "file-lock-worker.ts")
@@ -355,6 +357,314 @@ describe("withFileLock multi-process adversarial concurrency tests", () => {
 
       expect(await pathExists(lockPath)).toBe(false)
       expect(await pathExists(reclaimPath)).toBe(false)
+    },
+    30_000,
+  )
+
+  it.each(["pre_rename", "post_rename"] as const)(
+    "4. [%s] aborts stale-lock reclaim when holder refreshes heartbeat mtime right after expiry check and before deletion",
+    async (raceStage) => {
+      const dir = await createTempDir(`dcos-mp-hb-vs-reclaim-${raceStage}-`)
+      const targetPath = path.join(dir, "race.json")
+      const sentinelPath = path.join(dir, "race-holder.sentinel")
+      const holderStalledReadyPath = path.join(dir, "holder-stalled.ready")
+      const reclaimPausedPath = path.join(dir, "reclaim.paused")
+      const reclaimResumePath = path.join(dir, "reclaim.resume")
+      const reclaimAbortedAckPath = path.join(dir, "reclaim.aborted.ack")
+      const lockPath = path.join(dir, ".race.json.lock")
+      const reclaimPath = `${lockPath}.reclaim`
+
+      await fs.writeFile(
+        targetPath,
+        JSON.stringify({ seq: 0, overlapViolations: 0, spans: [] }),
+        "utf8",
+      )
+
+      const staleMs = 150 // heartbeat interval = 50ms, hard-expiry = 450ms
+
+      // Inline child script: acquires real lock in a separate OS process, stalls its event loop
+      // with Atomics.wait until Reclaimer pauses right after passing expiry checks, then yields
+      // so its real setInterval heartbeat refreshes `.lock` mtimeMs before Reclaimer resumes.
+      const holderInlineScript = `
+        import { existsSync, promises as fs } from "node:fs";
+        import { withFileLock } from "./lib/mcp-bridge/governance.ts";
+
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        const cfg = JSON.parse(process.env.DCOS_RACE_HOLDER_PAYLOAD);
+
+        (async () => {
+          const result = await withFileLock(
+            cfg.targetPath,
+            async ({ lockId, signal }) => {
+              const enteredAt = Date.now();
+              await fs.writeFile(cfg.sentinelPath, JSON.stringify({ pid: process.pid, lockId }), {
+                encoding: "utf8",
+                flag: "wx",
+              });
+              try {
+                const initialStat = await fs.stat(cfg.lockPath);
+                await fs.writeFile(
+                  cfg.holderStalledReadyPath,
+                  JSON.stringify({ pid: process.pid, lockId, initialMtimeMs: initialStat.mtimeMs }),
+                  "utf8",
+                );
+
+                // Genuine synchronous event-loop stall so setInterval heartbeat cannot fire yet,
+                // allowing the lock's mtime age to exceed staleMs * 3 while holder PID stays alive.
+                const sab = new Int32Array(new SharedArrayBuffer(4));
+                const stallDeadline = Date.now() + 12_000;
+                while (!existsSync(cfg.reclaimPausedPath)) {
+                  if (Date.now() > stallDeadline) {
+                    throw new Error("Timed out waiting for reclaimer to pause inside .reclaim");
+                  }
+                  Atomics.wait(sab, 0, 0, 10);
+                }
+
+                // Unblock event loop so the real setInterval heartbeat fires and refreshes mtimeMs!
+                let refreshedMtimeMs = initialStat.mtimeMs;
+                const refreshDeadline = Date.now() + 3_000;
+                while (refreshedMtimeMs <= initialStat.mtimeMs) {
+                  if (Date.now() > refreshDeadline) {
+                    throw new Error("Holder heartbeat failed to refresh lock mtimeMs after unblocking");
+                  }
+                  await sleep(25);
+                  const curStat = await fs.stat(cfg.lockPath);
+                  refreshedMtimeMs = curStat.mtimeMs;
+                }
+
+                // Release the paused reclaimer now that heartbeat has refreshed mtimeMs!
+                await fs.writeFile(
+                  cfg.reclaimResumePath,
+                  JSON.stringify({ refreshedMtimeMs }),
+                  "utf8",
+                );
+
+                // Deterministically wait until Reclaimer confirms it observed the refreshed heartbeat
+                // and aborted deletion (or restored staged lock), while our heartbeat stays active.
+                const ackDeadline = Date.now() + 10_000;
+                while (!existsSync(cfg.reclaimAbortedAckPath)) {
+                  if (Date.now() > ackDeadline) {
+                    throw new Error("Timed out waiting for reclaimer abort acknowledgement");
+                  }
+                  await sleep(20);
+                }
+                await sleep(30);
+
+                if (signal.aborted) {
+                  throw new Error("Holder lease AbortSignal should NOT abort after successful heartbeat");
+                }
+                const afterReclaimRaw = await fs.readFile(cfg.lockPath, "utf8");
+                const afterReclaimLock = JSON.parse(afterReclaimRaw);
+                if (afterReclaimLock.lockId !== lockId || afterReclaimLock.pid !== process.pid) {
+                  throw new Error(
+                    "Lock ownership corrupted after aborted reclaim: " + afterReclaimRaw,
+                  );
+                }
+
+                const state = JSON.parse(await fs.readFile(cfg.targetPath, "utf8"));
+                const exitedAt = Date.now();
+                state.seq += 1;
+                state.spans.push({
+                  workerId: "stalled-then-renewed-holder",
+                  pid: process.pid,
+                  seq: state.seq,
+                  enteredAt,
+                  exitedAt,
+                });
+                await fs.writeFile(cfg.targetPath, JSON.stringify(state), "utf8");
+                return {
+                  ok: true,
+                  pid: process.pid,
+                  lockId,
+                  initialMtimeMs: initialStat.mtimeMs,
+                  refreshedMtimeMs,
+                };
+              } finally {
+                await fs.unlink(cfg.sentinelPath).catch(() => undefined);
+              }
+            },
+            { staleMs: cfg.staleMs, retryDelayMs: 10, timeoutMs: 15_000 },
+          );
+
+          process.stdout.write(JSON.stringify(result));
+        })().catch((err) => {
+          process.stderr.write((err && err.stack ? err.stack : String(err)) + "\\n");
+          process.exit(1);
+        });
+      `
+
+      const holderPromise = new Promise<{
+        ok: boolean
+        pid: number
+        lockId: string
+        initialMtimeMs: number
+        refreshedMtimeMs: number
+      }>((resolve, reject) => {
+        const child = spawn(process.execPath, [TSX_CLI_PATH, "-e", holderInlineScript], {
+          cwd: REPO_ROOT,
+          stdio: ["ignore", "pipe", "pipe"],
+          windowsHide: true,
+          env: {
+            ...process.env,
+            DCOS_RACE_HOLDER_PAYLOAD: JSON.stringify({
+              targetPath,
+              sentinelPath,
+              holderStalledReadyPath,
+              reclaimPausedPath,
+              reclaimResumePath,
+              reclaimAbortedAckPath,
+              lockPath,
+              staleMs,
+            }),
+          },
+        })
+
+        let stdout = ""
+        let stderr = ""
+        child.stdout.setEncoding("utf8")
+        child.stderr.setEncoding("utf8")
+        child.stdout.on("data", (c: string) => {
+          stdout += c
+        })
+        child.stderr.on("data", (c: string) => {
+          stderr += c
+        })
+        child.on("error", reject)
+        child.on("close", (code) => {
+          if (code !== 0) {
+            reject(new Error(`Race holder child failed (code=${code})\nstdout=${stdout}\nstderr=${stderr}`))
+            return
+          }
+          resolve(JSON.parse(stdout.trim()))
+        })
+      })
+
+      // Wait until holder child process has acquired `.lock` and entered its simulated stall.
+      const readyDeadline = Date.now() + 10_000
+      while (!(await pathExists(holderStalledReadyPath))) {
+        if (Date.now() > readyDeadline) {
+          throw new Error("Timed out waiting for race holder child process to acquire lock")
+        }
+        await sleep(15)
+      }
+
+      const holderMeta = JSON.parse(await fs.readFile(holderStalledReadyPath, "utf8")) as {
+        pid: number
+        lockId: string
+        initialMtimeMs: number
+      }
+      expect(holderMeta.pid).not.toBe(process.pid)
+
+      // Wait until the stalled lock exceeds `staleMs * 3` so Reclaimer treats it as a hard-expired candidate.
+      while (Date.now() - holderMeta.initialMtimeMs <= staleMs * 3 + 30) {
+        await sleep(20)
+      }
+
+      let pauseHookTriggered = false
+      const abortedEvents: Array<{
+        observedLockId: string | null
+        observedMtimeMs: number
+        latestMtimeMs: number
+        stage: "pre_rename" | "post_rename"
+      }> = []
+
+      const pauseAndAwaitHeartbeat = async () => {
+        if (pauseHookTriggered) return
+        pauseHookTriggered = true
+        await fs.writeFile(reclaimPausedPath, "paused", "utf8")
+        const resumeDeadline = Date.now() + 8_000
+        while (!(await pathExists(reclaimResumePath))) {
+          if (Date.now() > resumeDeadline) {
+            throw new Error("Timed out waiting for holder heartbeat refresh before resuming reclaim")
+          }
+          await sleep(10)
+        }
+      }
+
+      const reclaimerPromise = withFileLock(
+        targetPath,
+        async () => {
+          const enteredAt = Date.now()
+          // Must NEVER overlap with holder's sentinel!
+          expect(await pathExists(sentinelPath)).toBe(false)
+          const state = JSON.parse(await fs.readFile(targetPath, "utf8")) as {
+            seq: number
+            overlapViolations: number
+            spans: Array<{
+              workerId: string
+              pid: number
+              seq: number
+              enteredAt: number
+              exitedAt: number
+            }>
+          }
+          state.seq += 1
+          const exitedAt = Date.now()
+          state.spans.push({
+            workerId: `reclaimer-${raceStage}`,
+            pid: process.pid,
+            seq: state.seq,
+            enteredAt,
+            exitedAt,
+          })
+          await fs.writeFile(targetPath, JSON.stringify(state), "utf8")
+          return state.seq
+        },
+        {
+          staleMs,
+          retryDelayMs: 15,
+          timeoutMs: 15_000,
+          onBeforeReclaimCommit: raceStage === "pre_rename" ? pauseAndAwaitHeartbeat : undefined,
+          onBeforeStageRename: raceStage === "post_rename" ? pauseAndAwaitHeartbeat : undefined,
+          onReclaimAbortedByHeartbeat: async (ctx) => {
+            abortedEvents.push({
+              observedLockId: ctx.observedLockId,
+              observedMtimeMs: ctx.observedMtimeMs,
+              latestMtimeMs: ctx.latestMtimeMs,
+              stage: ctx.stage,
+            })
+            await fs.writeFile(reclaimAbortedAckPath, "aborted", "utf8")
+          },
+        },
+      )
+
+      const [holderRes, reclaimerSeq] = await Promise.all([holderPromise, reclaimerPromise])
+
+      expect(holderRes.ok).toBe(true)
+      expect(holderRes.refreshedMtimeMs).toBeGreaterThan(holderRes.initialMtimeMs)
+      expect(pauseHookTriggered).toBe(true)
+      expect(abortedEvents).toHaveLength(1)
+      expect(abortedEvents[0]).toMatchObject({
+        observedLockId: holderMeta.lockId,
+        observedMtimeMs: holderMeta.initialMtimeMs,
+        stage: raceStage,
+      })
+      expect(abortedEvents[0]!.latestMtimeMs).toBeGreaterThan(holderMeta.initialMtimeMs)
+      expect(reclaimerSeq).toBe(2)
+
+      const finalState = JSON.parse(await fs.readFile(targetPath, "utf8")) as {
+        seq: number
+        overlapViolations: number
+        spans: Array<{
+          workerId: string
+          pid: number
+          seq: number
+          enteredAt: number
+          exitedAt: number
+        }>
+      }
+      expect(finalState.overlapViolations).toBe(0)
+      expect(finalState.seq).toBe(2)
+      expect(finalState.spans).toHaveLength(2)
+      expect(finalState.spans[0]?.workerId).toBe("stalled-then-renewed-holder")
+      expect(finalState.spans[1]?.workerId).toBe(`reclaimer-${raceStage}`)
+      expect(finalState.spans[0]!.exitedAt).toBeLessThanOrEqual(finalState.spans[1]!.enteredAt)
+
+      // Ensure `.lock`, `.reclaim`, and any `.staged.*` files are completely cleaned up.
+      expect(await pathExists(lockPath)).toBe(false)
+      expect(await pathExists(reclaimPath)).toBe(false)
+      const leftoverEntries = await fs.readdir(dir)
+      expect(leftoverEntries.filter((name) => name.includes(".staged."))).toEqual([])
     },
     30_000,
   )

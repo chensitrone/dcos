@@ -35,10 +35,38 @@ export interface BridgeHoldRecord {
   resultSummary?: string
 }
 
+export interface ReclaimHookContext {
+  lockPath: string
+  observedLockId: string | null
+  observedMtimeMs: number
+}
+
+export interface FileLockLeaseContext {
+  lockId: string
+  signal: AbortSignal
+}
+
 export interface FileLockOptions {
   timeoutMs?: number
   retryDelayMs?: number
   staleMs?: number
+  /**
+   * Optional internal/test hook invoked inside `.reclaim` after staleness checks pass
+   * and immediately before re-statting `lockPath` to commit reclamation.
+   */
+  onBeforeReclaimCommit?: (ctx: ReclaimHookContext) => Promise<void> | void
+  /**
+   * Optional internal/test hook invoked immediately after pre-stage stat check passes
+   * and right before `fs.rename(lockPath, stagedPath)`.
+   */
+  onBeforeStageRename?: (ctx: ReclaimHookContext) => Promise<void> | void
+  /**
+   * Optional internal/test callback invoked when reclamation is aborted because the
+   * lock holder refreshed `mtimeMs` concurrently.
+   */
+  onReclaimAbortedByHeartbeat?: (
+    ctx: ReclaimHookContext & { latestMtimeMs: number; stage: "pre_rename" | "post_rename" },
+  ) => Promise<void> | void
 }
 
 const DEFAULT_LOCK_TIMEOUT_MS = 5_000
@@ -177,33 +205,61 @@ async function unlinkWithRetry(filePath: string, maxAttempts = 5): Promise<void>
   }
 }
 
+async function restoreStagedLockAtomically(
+  stagedPath: string,
+  lockPath: string,
+  stagedRaw: string,
+  stagedMtimeMs: number,
+): Promise<void> {
+  try {
+    await fs.link(stagedPath, lockPath)
+  } catch (error) {
+    if (errorCode(error) !== "EEXIST") {
+      try {
+        await fs.writeFile(lockPath, stagedRaw, { encoding: "utf8", flag: "wx" })
+        const restoredDate = new Date(stagedMtimeMs)
+        await fs.utimes(lockPath, restoredDate, restoredDate).catch(() => undefined)
+      } catch {
+        // Another contender already created a fresh lock at `lockPath`; never clobber it.
+      }
+    }
+  } finally {
+    await unlinkWithRetry(stagedPath)
+  }
+}
+
 /**
  * Attempts mutually-exclusive reclamation of a suspected stale lock using `${lockPath}.reclaim`.
- * Eliminates the `stat -> unlink` TOCTOU race across multiple contending OS processes.
+ * Eliminates both the `stat -> unlink` TOCTOU race and the `check -> heartbeat -> delete` race
+ * via pre-stage `mtimeMs` re-verification plus `fs.rename(lockPath, stagedPath)` atomic isolation.
  * Returns `true` if `lockPath` disappeared or was safely reclaimed (caller may retry immediately).
  */
-async function tryReclaimStaleLock(lockPath: string, staleMs: number): Promise<boolean> {
-  let observedMtimeMs: number
-  let observedCtimeMs: number
+async function tryReclaimStaleLock(
+  lockPath: string,
+  staleMs: number,
+  options: FileLockOptions,
+): Promise<boolean> {
+  let preObservedMtimeMs: number
+  let preObservedCtimeMs: number
   try {
     const stat = await fs.stat(lockPath)
     const observedAgeMs = Date.now() - stat.mtimeMs
     if (observedAgeMs <= staleMs) return false
-    observedMtimeMs = stat.mtimeMs
-    observedCtimeMs = stat.ctimeMs
+    preObservedMtimeMs = stat.mtimeMs
+    preObservedCtimeMs = stat.ctimeMs
   } catch (error) {
     return errorCode(error) === "ENOENT"
   }
 
-  let observedLockId: string | null = null
+  let preObservedLockId: string | null = null
   try {
     const raw = await fs.readFile(lockPath, "utf8")
     const observed = parseLockPayload(raw)
-    const currentAgeMs = Date.now() - observedMtimeMs
+    const currentAgeMs = Date.now() - preObservedMtimeMs
     const reclaimable =
       observed === null || !isProcessAlive(observed.pid) || currentAgeMs > staleMs * 3
     if (!reclaimable) return false
-    observedLockId = observed?.lockId ?? null
+    preObservedLockId = observed?.lockId ?? null
   } catch (error) {
     return errorCode(error) === "ENOENT"
   }
@@ -246,6 +302,9 @@ async function tryReclaimStaleLock(lockPath: string, staleMs: number): Promise<b
     throw reclaimErr
   }
 
+  const stagedPath = `${lockPath}.staged.${reclaimLockId}`
+  let stagedIsolated = false
+
   try {
     const verifyStat = await fs.stat(lockPath)
     const verifyAgeMs = Date.now() - verifyStat.mtimeMs
@@ -255,11 +314,11 @@ async function tryReclaimStaleLock(lockPath: string, staleMs: number): Promise<b
     const verifyParsed = parseLockPayload(verifyRaw)
 
     const sameLockIdentity =
-      observedLockId !== null
-        ? verifyParsed !== null && verifyParsed.lockId === observedLockId
+      preObservedLockId !== null
+        ? verifyParsed !== null && verifyParsed.lockId === preObservedLockId
         : verifyParsed === null &&
-          verifyStat.mtimeMs === observedMtimeMs &&
-          verifyStat.ctimeMs === observedCtimeMs
+          verifyStat.mtimeMs === preObservedMtimeMs &&
+          verifyStat.ctimeMs === preObservedCtimeMs
 
     if (!sameLockIdentity) return false
 
@@ -267,11 +326,79 @@ async function tryReclaimStaleLock(lockPath: string, staleMs: number): Promise<b
       verifyParsed === null || !isProcessAlive(verifyParsed.pid) || verifyAgeMs > staleMs * 3
     if (!holderGoneOrHardExpired) return false
 
-    await unlinkWithRetry(lockPath)
+    const observedMtimeMs = verifyStat.mtimeMs
+    const observedCtimeMs = verifyStat.ctimeMs
+    const observedLockId = verifyParsed?.lockId ?? null
+    const hookCtx: ReclaimHookContext = {
+      lockPath,
+      observedLockId,
+      observedMtimeMs,
+    }
+
+    if (options.onBeforeReclaimCommit) {
+      await options.onBeforeReclaimCommit(hookCtx)
+    }
+
+    // Re-stat immediately before staging: if the holder renewed its lease (`mtimeMs` changed),
+    // abort reclamation without touching `lockPath`.
+    const preStageStat = await fs.stat(lockPath)
+    if (preStageStat.mtimeMs !== observedMtimeMs || Date.now() - preStageStat.mtimeMs <= staleMs) {
+      await options.onReclaimAbortedByHeartbeat?.({
+        ...hookCtx,
+        latestMtimeMs: preStageStat.mtimeMs,
+        stage: "pre_rename",
+      })
+      return false
+    }
+
+    if (options.onBeforeStageRename) {
+      await options.onBeforeStageRename(hookCtx)
+    }
+
+    // Atomically isolate `lockPath` -> `stagedPath` so no further in-place `utimes` can race unlink.
+    try {
+      await fs.rename(lockPath, stagedPath)
+      stagedIsolated = true
+    } catch (renameErr) {
+      if (errorCode(renameErr) === "ENOENT") return true
+      return false
+    }
+
+    const stagedStat = await fs.stat(stagedPath)
+    const stagedRaw = await fs.readFile(stagedPath, "utf8")
+    const stagedParsed = parseLockPayload(stagedRaw)
+
+    const stagedSameIdentity =
+      observedLockId !== null
+        ? stagedParsed !== null && stagedParsed.lockId === observedLockId
+        : stagedParsed === null && stagedStat.ctimeMs === observedCtimeMs
+
+    if (
+      !stagedSameIdentity ||
+      stagedStat.mtimeMs !== observedMtimeMs ||
+      Date.now() - stagedStat.mtimeMs <= staleMs
+    ) {
+      await restoreStagedLockAtomically(stagedPath, lockPath, stagedRaw, stagedStat.mtimeMs)
+      stagedIsolated = false
+      if (stagedSameIdentity) {
+        await options.onReclaimAbortedByHeartbeat?.({
+          ...hookCtx,
+          latestMtimeMs: stagedStat.mtimeMs,
+          stage: "post_rename",
+        })
+      }
+      return false
+    }
+
+    await unlinkWithRetry(stagedPath)
+    stagedIsolated = false
     return true
   } catch (error) {
     return errorCode(error) === "ENOENT"
   } finally {
+    if (stagedIsolated) {
+      await unlinkWithRetry(stagedPath)
+    }
     try {
       const rawReclaim = await fs.readFile(reclaimLockPath, "utf8")
       const parsedReclaim = parseLockPayload(rawReclaim)
@@ -291,7 +418,7 @@ async function tryReclaimStaleLock(lockPath: string, staleMs: number): Promise<b
  */
 export async function withFileLock<T>(
   targetPath: string,
-  fn: () => Promise<T>,
+  fn: (lease: FileLockLeaseContext) => Promise<T>,
   options: FileLockOptions = {},
 ): Promise<T> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS
@@ -299,6 +426,7 @@ export async function withFileLock<T>(
   const staleMs = Math.max(50, options.staleMs ?? DEFAULT_LOCK_STALE_MS)
   const resolvedTarget = path.resolve(targetPath)
   const lockPath = path.join(path.dirname(resolvedTarget), `.${path.basename(resolvedTarget)}.lock`)
+  const reclaimLockPath = `${lockPath}.reclaim`
   const lockId = randomUUID()
   const deadline = Date.now() + timeoutMs
 
@@ -320,7 +448,7 @@ export async function withFileLock<T>(
     } catch (error) {
       if (!isLockContentionError(error)) throw error
 
-      const reclaimedOrReleased = await tryReclaimStaleLock(lockPath, staleMs)
+      const reclaimedOrReleased = await tryReclaimStaleLock(lockPath, staleMs, options)
       if (reclaimedOrReleased) {
         continue
       }
@@ -334,6 +462,7 @@ export async function withFileLock<T>(
     }
   }
 
+  const leaseAbortController = new AbortController()
   let leaseActive = true
   let pendingHeartbeat: Promise<void> | null = null
   const heartbeatIntervalMs = Math.max(50, Math.floor(staleMs / 3))
@@ -341,9 +470,39 @@ export async function withFileLock<T>(
     if (!leaseActive || pendingHeartbeat) return
     pendingHeartbeat = (async () => {
       try {
-        const raw = await fs.readFile(lockPath, "utf8")
+        let raw: string | null = null
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            raw = await fs.readFile(lockPath, "utf8")
+            break
+          } catch (readErr) {
+            if (errorCode(readErr) === "ENOENT" && attempt < 2) {
+              const reclaimBusy = await fs
+                .access(reclaimLockPath)
+                .then(() => true)
+                .catch(() => false)
+              if (reclaimBusy) {
+                await sleep(5)
+                continue
+              }
+            }
+            break
+          }
+        }
+        if (!leaseActive) return
+        if (raw === null) {
+          leaseAbortController.abort(
+            new Error(`文件并发锁租约已失效（${path.basename(resolvedTarget)}）。`),
+          )
+          return
+        }
         const parsed = parseLockPayload(raw)
-        if (!leaseActive || parsed?.lockId !== lockId) return
+        if (parsed?.lockId !== lockId) {
+          leaseAbortController.abort(
+            new Error(`文件并发锁所有权已变更（${path.basename(resolvedTarget)}）。`),
+          )
+          return
+        }
         const now = new Date()
         await fs.utimes(lockPath, now, now)
       } catch {
@@ -356,7 +515,7 @@ export async function withFileLock<T>(
   heartbeatTimer.unref?.()
 
   try {
-    return await fn()
+    return await fn({ lockId, signal: leaseAbortController.signal })
   } finally {
     leaseActive = false
     clearInterval(heartbeatTimer)
@@ -364,14 +523,27 @@ export async function withFileLock<T>(
     if (inflightHeartbeat) {
       await inflightHeartbeat.catch(() => undefined)
     }
-    try {
-      const raw = await fs.readFile(lockPath, "utf8")
-      const parsed = parseLockPayload(raw)
-      if (parsed?.lockId === lockId) {
-        await unlinkWithRetry(lockPath)
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        const raw = await fs.readFile(lockPath, "utf8")
+        const parsed = parseLockPayload(raw)
+        if (parsed?.lockId === lockId) {
+          await unlinkWithRetry(lockPath)
+        }
+        break
+      } catch (releaseErr) {
+        if (errorCode(releaseErr) === "ENOENT" && attempt < 3) {
+          const reclaimBusy = await fs
+            .access(reclaimLockPath)
+            .then(() => true)
+            .catch(() => false)
+          if (reclaimBusy) {
+            await sleep(5)
+            continue
+          }
+        }
+        break
       }
-    } catch {
-      // Lock already removed or unreadable; nothing left to release.
     }
   }
 }
