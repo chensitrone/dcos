@@ -145,7 +145,7 @@ export function CreateTicketModal({
               >
                 {agents.map((agent) => (
                   <option key={agent.id} value={agent.id}>
-                    {agent.name} ({agent.id})
+                    {agent.name}
                   </option>
                 ))}
               </select>

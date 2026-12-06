@@ -7,6 +7,11 @@
 
 **本地优先的多 Agent 工程治理控制面——阻止多个 AI 编程助手互相覆盖文件、状态漂移与绕过人类终审。**
 
+> **The concrete failure this prevents / 它具体防的是什么**
+> Two agents work on the same file — both read a stale copy, and the second write silently wipes out the first agent's work. Nothing errors, nobody notices. DCOS makes that write fail loudly (`409 RESOURCE_DRIFT_CONFLICT`) and, on high-risk paths, parks it for a human before it can land.
+>
+> 两个 agent 同时改同一个文件，都基于过期的读取，后写的那次静默覆盖掉前一个的成果——不报错、没人发现。DCOS 让这次写**明确失败**，高危路径直接挂起等人放行。
+
 ![DCOS Demo](./dcos-demo.gif)
 
 ---
@@ -25,9 +30,9 @@ When you run multiple AI tools on the same repo (e.g., **Gemini** for architectu
 
 ## Core Capabilities / 核心能力
 
-- **3-State Action Governance (`dcos-bridge`)**
+- **Action Governance (`dcos-bridge`): `allow` / `escalate (Hold)` + hard-deny**
   - Read-only queries pass through with `0ms` overhead.
-  - Write actions are evaluated into **`allow` / `escalate` / `deny`**.
+  - Every write is evaluated against policy and resolves to **`allow`** or **`escalate (Hold)`**. Anything outside policy is a **hard rejection** raised as `DcosBridgeError` *before* the underlying tool handler re-runs, so a denied write can never partially apply.
 - **Cross-Process Lock & CAS Drift Guard**
   - Atomic `wx` file locking (`withFileLock()`) prevents concurrent write collisions.
   - `expectedResourceHash` CAS check blocks stale writes with `409 RESOURCE_DRIFT_CONFLICT`.

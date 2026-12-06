@@ -839,7 +839,7 @@ export function CollabBoardClient({ initialSnapshot, hasOperatorCookie }: Props)
                   type="password"
                   value={humanSignoffToken}
                   onChange={(e) => setHumanSignoffToken(e.target.value)}
-                  placeholder="专用人类终审口令（DCOS_HUMAN_SIGNOFF_TOKEN，用于 Hold 放行/拒绝）"
+                  placeholder="输入终审口令 (SIGN-OFF)"
                   className="h-8 max-w-sm text-xs"
                 />
               </div>
@@ -1330,7 +1330,7 @@ export function CollabBoardClient({ initialSnapshot, hasOperatorCookie }: Props)
                         type="password"
                         value={humanSignoffToken}
                         onChange={(e) => setHumanSignoffToken(e.target.value)}
-                        placeholder="专用人类终审口令（DCOS_HUMAN_SIGNOFF_TOKEN，不落盘）"
+                        placeholder="输入终审口令 (SIGN-OFF)"
                         className="h-8 text-xs"
                       />
                       <Input
@@ -1352,7 +1352,7 @@ export function CollabBoardClient({ initialSnapshot, hasOperatorCookie }: Props)
                           ) : (
                             <CheckCircle2 className="mr-1 size-3.5" />
                           )}
-                          终审通过 → Done
+                          通过 → Done
                         </Button>
                         <Button
                           type="button"
@@ -1368,7 +1368,7 @@ export function CollabBoardClient({ initialSnapshot, hasOperatorCookie }: Props)
                       </div>
                       {!canApprove && (
                         <p className="text-[11px] text-muted-foreground">
-                          需先通过御史台只读审查（PASS / needs_human）后方可启用「终审通过 → Done」。
+                          需先通过御史台只读审查（PASS / needs_human）后方可启用「通过 → Done」。
                         </p>
                       )}
                       {signoffFeedback && signoffFeedback.taskId === item.id && (

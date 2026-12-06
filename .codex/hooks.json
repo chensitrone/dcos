@@ -6,11 +6,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node 'C:\\Users\\chens\\AI-Workspace\\digital-court-os\\.codex\\hooks\\typecheck.mjs'"
+            "command": "node .codex/hooks/typecheck.mjs"
           },
           {
             "type": "command",
-            "command": "node 'C:\\Users\\chens\\AI-Workspace\\digital-court-os\\.codex\\hooks\\lint.mjs'"
+            "command": "node .codex/hooks/lint.mjs"
           }
         ]
       }
@@ -21,7 +21,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node 'C:\\Users\\chens\\AI-Workspace\\digital-court-os\\scripts\\codex-review-hook.mjs' stop"
+            "command": "node scripts/codex-review-hook.mjs stop"
           }
         ]
       }
@@ -32,7 +32,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node 'C:\\Users\\chens\\AI-Workspace\\digital-court-os\\scripts\\codex-review-hook.mjs' user-prompt"
+            "command": "node scripts/codex-review-hook.mjs user-prompt"
           }
         ]
       }
