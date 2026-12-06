@@ -1,0 +1,81 @@
+# Dependencies
+node_modules/
+
+# Next.js / build output
+.next/
+out/
+dist/
+build/
+
+# Environment files
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Local caches
+.npm-cache/
+.edge-v3-verify/
+.omc/
+__pycache__/
+*.pyc
+
+# Generated verification artifacts
+artifacts/
+.data/
+screenshots*/
+*.zip
+
+# Logs and TypeScript cache
+*.log
+*.tsbuildinfo
+
+# next dev/build 每次自动重生成，不入库
+next-env.d.ts
+
+# court_board 运行时轮转备份（court-board-store 自动生成）
+data/backups/
+
+# DCOS runtime state — 运行态写目录，绝不入库（DCOS-DATA-LIFECYCLE-AUDIT-1）
+data/agent_assignments/
+data/authority_decision_evidence/
+data/bindings/
+data/compute_profile_bindings/
+data/constitution_bindings/
+data/constitution_registry/
+data/constitution_registry_evidence/
+data/constitution_violations/
+data/dispatch/
+data/dispatch_constitution_bindings/
+data/evidence_drift/
+data/execution_admission/
+data/execution_budget/
+data/execution_cost/
+data/execution_dispatch/
+data/model_bindings/
+data/model_capability_evidence/
+data/model_cost_accuracy/
+data/orchestration/
+data/provider_operations/
+data/provider_reconciliation/
+data/reconciliation/
+data/reservations/
+data/review_verdicts/
+data/runtime_health/
+data/workspace_grants/
+data/workspace_leases/
+
+# 保留种子/契约数据与 API 管理文件（court_board.json / publish_approvals.json 等）
+!data/*.json
+
+# Backup copies
+*.bak
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Isolated sanitized demo workspace
+.demo-data/

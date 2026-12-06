@@ -1,0 +1,8 @@
+provider = "openai"
+model = "qwen3:8b"
+api_key = "pilot-local"
+base_url = "http://host.docker.internal:11434"
+
+[body]
+max_tokens = 512
+temperature = 0.0

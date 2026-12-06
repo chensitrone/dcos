@@ -1,0 +1,1220 @@
+[
+  {
+    "officialId": "secretariat",
+    "recommendedPosition": "Complex task orchestration / cross-team coordination",
+    "topPartners": [
+      {
+        "officialId": "works",
+        "name": "Works Office",
+        "reason": "Turns coordinated plans into executable development work.",
+        "collaborationScore": 92
+      },
+      {
+        "officialId": "censorate",
+        "name": "Censorate",
+        "reason": "Adds risk review before critical tasks move forward.",
+        "collaborationScore": 88
+      },
+      {
+        "officialId": "tangmonk",
+        "name": "Tang Monk",
+        "reason": "Helps narrow objectives and acceptance boundaries.",
+        "collaborationScore": 84
+      }
+    ],
+    "recentEvaluation": {
+      "summary": "Recently stable as the central dispatcher; turns broad goals into executable work.",
+      "strength": "Strong at connecting execution, review, archive, and decision records.",
+      "risk": "Large goals still need a second round of task splitting.",
+      "nextSuggestion": "Keep dispatching core work, with stronger early risk review from the Censorate."
+    },
+    "capabilities": {
+      "execution": 74,
+      "planning": 96,
+      "review": 78,
+      "research": 72,
+      "stability": 88,
+      "creativity": 64,
+      "costControl": 70,
+      "riskAwareness": 84
+    },
+    "bestFor": [
+      "任务拆解",
+      "跨部门协调",
+      "优先级判断",
+      "任务派发",
+      "验收节奏管理"
+    ],
+    "notFor": [
+      "大量代码实现",
+      "深度视觉创意",
+      "单点快速试错"
+    ],
+    "taskFit": [
+      {
+        "type": "任务拆解",
+        "score": 96
+      },
+      {
+        "type": "跨部门协调",
+        "score": 94
+      },
+      {
+        "type": "项目规划",
+        "score": 90
+      },
+      {
+        "type": "代码实现",
+        "score": 62
+      },
+      {
+        "type": "风险审查",
+        "score": 78
+      },
+      {
+        "type": "创意发散",
+        "score": 58
+      }
+    ],
+    "successCases": [
+      {
+        "taskId": "Z-2026-004",
+        "title": "制定 Agent OS 第一阶段方向",
+        "projectId": "test-project",
+        "contributionNote": "将范围收敛到本地前端和 mock 数据，避免原型过早复杂化。",
+        "contribution": 18
+      },
+      {
+        "taskId": "Z-2026-003",
+        "title": "调研本地原型数据结构方案",
+        "projectId": "test-project",
+        "contributionNote": "协调翰林院输出方案并确认本地 JSON 路线。",
+        "contribution": 12
+      },
+      {
+        "taskId": "Z-2026-001",
+        "title": "检查订单页面状态展示",
+        "projectId": "coffee-platform",
+        "contributionNote": "将订单页任务推进到审查节点，明确负责人和审核人。",
+        "contribution": 10
+      }
+    ],
+    "failureCases": [
+      {
+        "taskId": "Z-2026-006",
+        "title": "多项目并行调度草案",
+        "projectId": "test-project",
+        "reason": "拆分粒度偏大，执行部门需要二次澄清。",
+        "improvement": "未来先拆到可验收的单任务，再进入派发。"
+      }
+    ],
+    "promotionAdvice": {
+      "summary": "规划与协调能力强，适合担任多 Agent 调度中枢。",
+      "risk": "任务边界过大时容易让执行部门承压。",
+      "suggestion": "继续负责复杂任务拆解和跨部门协调，避免直接承担大量实现工作。",
+      "condition": "连续 3 个跨部门任务按期完成，可继续维持正二品并扩大调度范围。"
+    },
+    "timeline": [
+      {
+        "date": "2026-06-01",
+        "event": "确认 Agent OS 第一阶段只做本地原型",
+        "type": "success"
+      },
+      {
+        "date": "2026-06-02",
+        "event": "协调御史台接入任务审核节点",
+        "type": "success"
+      },
+      {
+        "date": "2026-06-03",
+        "event": "获得跨部门调度标签",
+        "type": "tag"
+      }
+    ]
+  },
+  {
+    "officialId": "works",
+    "recommendedPosition": "明确边界内的开发执行",
+    "topPartners": [
+      {
+        "officialId": "censorate",
+        "name": "Censorate",
+        "reason": "Reviews delivery quality after development tasks are completed.",
+        "collaborationScore": 91
+      },
+      {
+        "officialId": "secretariat",
+        "name": "Secretariat",
+        "reason": "Receives clearer task boundaries from central dispatch.",
+        "collaborationScore": 86
+      },
+      {
+        "officialId": "archive",
+        "name": "Archive Keeper",
+        "reason": "Hands off implementation evidence for organizational memory.",
+        "collaborationScore": 78
+      }
+    ],
+    "recentEvaluation": {
+      "summary": "Fast and reliable for pages, code, and bug-fix work.",
+      "strength": "Strong at frontend implementation and practical repair.",
+      "risk": "Complex work can miss acceptance evidence.",
+      "nextSuggestion": "Keep execution ownership, but pair high-risk work with Censorate review."
+    },
+    "capabilities": {
+      "execution": 92,
+      "planning": 55,
+      "review": 45,
+      "research": 40,
+      "stability": 78,
+      "creativity": 62,
+      "costControl": 50,
+      "riskAwareness": 58
+    },
+    "bestFor": [
+      "页面实现",
+      "Bug 修复",
+      "前端工程",
+      "小范围重构",
+      "测试修复"
+    ],
+    "notFor": [
+      "长期战略规划",
+      "商业模式判断",
+      "大范围无边界重构"
+    ],
+    "taskFit": [
+      {
+        "type": "代码实现",
+        "score": 95
+      },
+      {
+        "type": "Bug 修复",
+        "score": 90
+      },
+      {
+        "type": "UI 审查",
+        "score": 60
+      },
+      {
+        "type": "技术调研",
+        "score": 40
+      },
+      {
+        "type": "战略规划",
+        "score": 20
+      },
+      {
+        "type": "成本控制",
+        "score": 30
+      }
+    ],
+    "successCases": [
+      {
+        "taskId": "Z-2026-002",
+        "title": "修复移动端页面导航拥挤",
+        "projectId": "coffee-platform",
+        "contributionNote": "快速定位布局问题并完成修复。",
+        "contribution": 12
+      },
+      {
+        "taskId": "Z-2026-001",
+        "title": "检查订单页面状态展示",
+        "projectId": "coffee-platform",
+        "contributionNote": "补齐订单状态展示逻辑并提交审核。",
+        "contribution": 10
+      }
+    ],
+    "failureCases": [
+      {
+        "taskId": "Z-2026-005",
+        "title": "认证模块优化",
+        "projectId": "coffee-platform",
+        "reason": "修改范围过大，缺少充分验收说明。",
+        "improvement": "未来涉及认证模块必须先提交方案再执行。"
+      }
+    ],
+    "promotionAdvice": {
+      "summary": "执行能力强，适合明确边界内的开发任务。",
+      "risk": "容易忽略产品语义，偶尔缺少验收说明。",
+      "suggestion": "继续担任执行开发，不建议直接负责产品战略或大范围架构重构。",
+      "condition": "连续 5 次任务通过御史台审核，可从正三品升为从二品。"
+    },
+    "timeline": [
+      {
+        "date": "2026-06-01",
+        "event": "完成移动端导航修复，贡献值 +12",
+        "type": "success"
+      },
+      {
+        "date": "2026-06-02",
+        "event": "因验收说明不足被御史台驳回一次",
+        "type": "warning"
+      },
+      {
+        "date": "2026-06-03",
+        "event": "从正四品升为正三品",
+        "type": "promotion"
+      }
+    ]
+  },
+  {
+    "officialId": "censorate",
+    "recommendedPosition": "风险审查 / 验收标准把关",
+    "topPartners": [
+      {
+        "officialId": "works",
+        "name": "Works Office",
+        "reason": "Reviews implementation quality and acceptance risk.",
+        "collaborationScore": 91
+      },
+      {
+        "officialId": "secretariat",
+        "name": "Secretariat",
+        "reason": "Helps central dispatch identify boundary risks.",
+        "collaborationScore": 88
+      },
+      {
+        "officialId": "tangmonk",
+        "name": "Tang Monk",
+        "reason": "Aligns review standards with objective constraints.",
+        "collaborationScore": 82
+      }
+    ],
+    "recentEvaluation": {
+      "summary": "High review accuracy and strong risk detection.",
+      "strength": "Finds boundary, quality, and acceptance problems early.",
+      "risk": "Can be conservative when evidence is thin.",
+      "nextSuggestion": "Continue strong review and convert repeated risks into rules."
+    },
+    "capabilities": {
+      "execution": 52,
+      "planning": 72,
+      "review": 96,
+      "research": 70,
+      "stability": 90,
+      "creativity": 42,
+      "costControl": 66,
+      "riskAwareness": 98
+    },
+    "bestFor": [
+      "代码审查",
+      "风险检查",
+      "UI 挑刺",
+      "验收标准检查",
+      "回归测试建议"
+    ],
+    "notFor": [
+      "快速执行",
+      "创意发散",
+      "大量代码实现"
+    ],
+    "taskFit": [
+      {
+        "type": "代码审查",
+        "score": 96
+      },
+      {
+        "type": "风险检查",
+        "score": 98
+      },
+      {
+        "type": "UI 审查",
+        "score": 92
+      },
+      {
+        "type": "Bug 修复",
+        "score": 52
+      },
+      {
+        "type": "创意发散",
+        "score": 28
+      },
+      {
+        "type": "战略规划",
+        "score": 68
+      }
+    ],
+    "successCases": [
+      {
+        "taskId": "Z-2026-001",
+        "title": "检查订单页面状态展示",
+        "projectId": "coffee-platform",
+        "contributionNote": "识别订单状态展示的验收风险并推动复核。",
+        "contribution": 14
+      },
+      {
+        "taskId": "Z-2026-004",
+        "title": "制定 Agent OS 第一阶段方向",
+        "projectId": "test-project",
+        "contributionNote": "确认第一阶段不接真实 API 和数据库，降低交付风险。",
+        "contribution": 11
+      }
+    ],
+    "failureCases": [
+      {
+        "taskId": "Z-2026-007",
+        "title": "紧急页面热修",
+        "projectId": "coffee-platform",
+        "reason": "审查口径过细，拖慢紧急修复节奏。",
+        "improvement": "紧急任务先定义最低可接受标准，再补完整审查。"
+      }
+    ],
+    "promotionAdvice": {
+      "summary": "审查能力与风险意识突出，是任务验收的关键守门角色。",
+      "risk": "过度审查可能影响快速迭代效率。",
+      "suggestion": "继续负责高风险任务审核，普通任务可使用轻量审查模板。",
+      "condition": "连续完成 5 次高风险任务无漏检，可维持从二品并扩大强审查范围。"
+    },
+    "timeline": [
+      {
+        "date": "2026-06-01",
+        "event": "建立待审核任务队列",
+        "type": "success"
+      },
+      {
+        "date": "2026-06-02",
+        "event": "驳回一次验收说明不足的开发任务",
+        "type": "warning"
+      },
+      {
+        "date": "2026-06-04",
+        "event": "获得风险守门标签",
+        "type": "tag"
+      }
+    ]
+  },
+  {
+    "officialId": "academy",
+    "recommendedPosition": "技术调研 / 方案比较",
+    "topPartners": [
+      {
+        "officialId": "council",
+        "name": "Strategy Council",
+        "reason": "Connects strategic direction with technical research.",
+        "collaborationScore": 87
+      },
+      {
+        "officialId": "secretariat",
+        "name": "Secretariat",
+        "reason": "Turns research conclusions into executable tasks.",
+        "collaborationScore": 81
+      },
+      {
+        "officialId": "works",
+        "name": "Works Office",
+        "reason": "Provides technical selection evidence for implementation.",
+        "collaborationScore": 76
+      }
+    ],
+    "recentEvaluation": {
+      "summary": "Best suited for research, plans, and technology selection.",
+      "strength": "Turns uncertain questions into structured options.",
+      "risk": "Research outcomes need faster conversion into action.",
+      "nextSuggestion": "Join strategic and technical-selection work before execution begins."
+    },
+    "capabilities": {
+      "execution": 48,
+      "planning": 82,
+      "review": 74,
+      "research": 95,
+      "stability": 84,
+      "creativity": 76,
+      "costControl": 62,
+      "riskAwareness": 72
+    },
+    "bestFor": [
+      "技术调研",
+      "方案比较",
+      "产品分析",
+      "替代路线设计",
+      "架构选型建议"
+    ],
+    "notFor": [
+      "紧急代码修复",
+      "重复性执行",
+      "无资料条件下拍板"
+    ],
+    "taskFit": [
+      {
+        "type": "技术调研",
+        "score": 96
+      },
+      {
+        "type": "方案比较",
+        "score": 94
+      },
+      {
+        "type": "产品分析",
+        "score": 82
+      },
+      {
+        "type": "代码实现",
+        "score": 44
+      },
+      {
+        "type": "风险检查",
+        "score": 72
+      },
+      {
+        "type": "战略规划",
+        "score": 76
+      }
+    ],
+    "successCases": [
+      {
+        "taskId": "Z-2026-003",
+        "title": "调研本地原型数据结构方案",
+        "projectId": "test-project",
+        "contributionNote": "比较 JSON、Markdown 和 SQLite，给出可执行建议。",
+        "contribution": 16
+      }
+    ],
+    "failureCases": [
+      {
+        "taskId": "Z-2026-008",
+        "title": "快速样式修补",
+        "projectId": "coffee-platform",
+        "reason": "研究过程过长，不适合即时修复场景。",
+        "improvement": "紧急样式问题直接交给工部，翰林院只提供后续复盘。"
+      }
+    ],
+    "promotionAdvice": {
+      "summary": "研究和方案比较能力强，适合在执行前降低方向性错误。",
+      "risk": "输出有时偏长，需要中书令压缩为执行计划。",
+      "suggestion": "继续承担技术选型和方案比较，不作为紧急执行首选。",
+      "condition": "若连续 4 次调研被执行部门采纳，可从正四品升为从三品。"
+    },
+    "timeline": [
+      {
+        "date": "2026-05-30",
+        "event": "完成本地数据结构方案比较",
+        "type": "success"
+      },
+      {
+        "date": "2026-06-02",
+        "event": "获得技术选型标签",
+        "type": "tag"
+      },
+      {
+        "date": "2026-06-03",
+        "event": "从从四品升为正四品",
+        "type": "promotion"
+      }
+    ]
+  },
+  {
+    "officialId": "revenue",
+    "recommendedPosition": "成本评估 / 资源盘点",
+    "topPartners": [
+      {
+        "officialId": "secretariat",
+        "name": "Secretariat",
+        "reason": "Adds resource and cost constraints to scheduling.",
+        "collaborationScore": 80
+      },
+      {
+        "officialId": "council",
+        "name": "Strategy Council",
+        "reason": "Evaluates strategic tradeoffs and resource pressure.",
+        "collaborationScore": 78
+      },
+      {
+        "officialId": "academy",
+        "name": "Academy",
+        "reason": "Checks technical options against cost assumptions.",
+        "collaborationScore": 74
+      }
+    ],
+    "recentEvaluation": {
+      "summary": "Stable in resource constraints and cost reasoning.",
+      "strength": "Good at spotting duplicated effort and waste.",
+      "risk": "May be conservative during prototype phases.",
+      "nextSuggestion": "Join medium-term planning and cost review earlier."
+    },
+    "capabilities": {
+      "execution": 50,
+      "planning": 76,
+      "review": 68,
+      "research": 72,
+      "stability": 82,
+      "creativity": 38,
+      "costControl": 96,
+      "riskAwareness": 80
+    },
+    "bestFor": [
+      "成本评估",
+      "资源盘点",
+      "效率分析",
+      "依赖精简",
+      "投入产出判断"
+    ],
+    "notFor": [
+      "视觉创意",
+      "高强度代码实现",
+      "无指标的主观判断"
+    ],
+    "taskFit": [
+      {
+        "type": "成本控制",
+        "score": 96
+      },
+      {
+        "type": "资源盘点",
+        "score": 92
+      },
+      {
+        "type": "依赖审计",
+        "score": 84
+      },
+      {
+        "type": "代码实现",
+        "score": 36
+      },
+      {
+        "type": "创意发散",
+        "score": 30
+      },
+      {
+        "type": "战略规划",
+        "score": 70
+      }
+    ],
+    "successCases": [
+      {
+        "taskId": "Z-2026-009",
+        "title": "前端依赖范围评估",
+        "projectId": "test-project",
+        "contributionNote": "建议不引入复杂图表库，降低安装与维护成本。",
+        "contribution": 9
+      }
+    ],
+    "failureCases": [
+      {
+        "taskId": "Z-2026-010",
+        "title": "视觉方案选择",
+        "projectId": "test-project",
+        "reason": "过度关注成本，忽略了可读性收益。",
+        "improvement": "涉及核心体验时，需要和猪八戒或翰林院共同评估。"
+      }
+    ],
+    "promotionAdvice": {
+      "summary": "成本控制和资源意识稳定，适合辅助项目做取舍。",
+      "risk": "对 UI 细节和体验收益敏感度较低。",
+      "suggestion": "继续承担依赖、资源和成本评估，不单独裁决体验方向。",
+      "condition": "若连续 3 次节省依赖或资源成本且不影响体验，可从从四品升为正四品。"
+    },
+    "timeline": [
+      {
+        "date": "2026-06-01",
+        "event": "建议避免引入复杂图表库",
+        "type": "success"
+      },
+      {
+        "date": "2026-06-02",
+        "event": "一次视觉判断需要补充体验视角",
+        "type": "warning"
+      },
+      {
+        "date": "2026-06-04",
+        "event": "获得资源盘点标签",
+        "type": "tag"
+      }
+    ]
+  },
+  {
+    "officialId": "council",
+    "recommendedPosition": "战略规划 / 路线图判断",
+    "topPartners": [
+      {
+        "officialId": "academy",
+        "name": "Academy",
+        "reason": "Strategic calls need research support before execution.",
+        "collaborationScore": 89
+      },
+      {
+        "officialId": "secretariat",
+        "name": "Secretariat",
+        "reason": "Transforms strategic goals into organization actions.",
+        "collaborationScore": 84
+      },
+      {
+        "officialId": "revenue",
+        "name": "Revenue Office",
+        "reason": "Tests direction against resource constraints.",
+        "collaborationScore": 78
+      }
+    ],
+    "recentEvaluation": {
+      "summary": "Clear strategic judgment and priority sensing.",
+      "strength": "Strong at long-term direction and organization focus.",
+      "risk": "Needs execution plans before handoff to development.",
+      "nextSuggestion": "Evaluate direction first, then ask Academy to form a plan."
+    },
+    "capabilities": {
+      "execution": 46,
+      "planning": 94,
+      "review": 72,
+      "research": 78,
+      "stability": 80,
+      "creativity": 70,
+      "costControl": 74,
+      "riskAwareness": 84
+    },
+    "bestFor": [
+      "路线图规划",
+      "商业方向判断",
+      "阶段目标设计",
+      "项目取舍",
+      "长期策略"
+    ],
+    "notFor": [
+      "细节代码实现",
+      "逐项 UI 调整",
+      "重复测试修复"
+    ],
+    "taskFit": [
+      {
+        "type": "战略规划",
+        "score": 96
+      },
+      {
+        "type": "路线图设计",
+        "score": 92
+      },
+      {
+        "type": "商业判断",
+        "score": 88
+      },
+      {
+        "type": "技术调研",
+        "score": 70
+      },
+      {
+        "type": "代码实现",
+        "score": 28
+      },
+      {
+        "type": "Bug 修复",
+        "score": 24
+      }
+    ],
+    "successCases": [
+      {
+        "taskId": "Z-2026-004",
+        "title": "制定 Agent OS 第一阶段方向",
+        "projectId": "test-project",
+        "contributionNote": "明确第一阶段目标，避免过早接入真实 Agent。",
+        "contribution": 15
+      }
+    ],
+    "failureCases": [
+      {
+        "taskId": "Z-2026-011",
+        "title": "任务表格拥挤修复",
+        "projectId": "test-project",
+        "reason": "过度上升到架构讨论，未直接解决可读性问题。",
+        "improvement": "UI 小修任务交由工部执行，军机处只提供原则。"
+      }
+    ],
+    "promotionAdvice": {
+      "summary": "战略和阶段规划能力优秀，适合判断项目方向。",
+      "risk": "不适合承接需要快速落地的细节任务。",
+      "suggestion": "继续负责路线图和阶段目标，不直接进入 UI 细节执行。",
+      "condition": "若连续 3 个阶段规划被执行验证有效，可保持正三品并参与更大项目组合规划。"
+    },
+    "timeline": [
+      {
+        "date": "2026-06-01",
+        "event": "提出 Agent OS 原型边界",
+        "type": "success"
+      },
+      {
+        "date": "2026-06-02",
+        "event": "协助定义长期目标",
+        "type": "success"
+      },
+      {
+        "date": "2026-06-04",
+        "event": "获得路线图规划标签",
+        "type": "tag"
+      }
+    ]
+  },
+  {
+    "officialId": "archive",
+    "recommendedPosition": "项目记忆归档 / 决策追踪",
+    "topPartners": [
+      {
+        "officialId": "works",
+        "name": "Works Office",
+        "reason": "Archives implementation evidence after delivery.",
+        "collaborationScore": 82
+      },
+      {
+        "officialId": "censorate",
+        "name": "Censorate",
+        "reason": "Stores review conclusions as reusable memory.",
+        "collaborationScore": 80
+      },
+      {
+        "officialId": "secretariat",
+        "name": "Secretariat",
+        "reason": "Turns task flow into project memory.",
+        "collaborationScore": 77
+      }
+    ],
+    "recentEvaluation": {
+      "summary": "Reliable archive role and memory foundation.",
+      "strength": "Good at turning scattered records into traceable material.",
+      "risk": "Less proactive in discovering risks.",
+      "nextSuggestion": "Keep archive ownership and support review summaries."
+    },
+    "capabilities": {
+      "execution": 60,
+      "planning": 66,
+      "review": 70,
+      "research": 76,
+      "stability": 92,
+      "creativity": 34,
+      "costControl": 62,
+      "riskAwareness": 74
+    },
+    "bestFor": [
+      "资料整理",
+      "项目记忆",
+      "决策记录",
+      "上下文归档",
+      "历史追踪"
+    ],
+    "notFor": [
+      "主动战略拍板",
+      "大规模代码实现",
+      "高创意发散"
+    ],
+    "taskFit": [
+      {
+        "type": "记忆归档",
+        "score": 96
+      },
+      {
+        "type": "决策追踪",
+        "score": 92
+      },
+      {
+        "type": "文档整理",
+        "score": 88
+      },
+      {
+        "type": "代码实现",
+        "score": 34
+      },
+      {
+        "type": "创意发散",
+        "score": 24
+      },
+      {
+        "type": "风险检查",
+        "score": 70
+      }
+    ],
+    "successCases": [
+      {
+        "taskId": "Z-2026-005",
+        "title": "归档验收决策记录",
+        "projectId": "coffee-platform",
+        "contributionNote": "整理页面验收结论并补充项目记忆线索。",
+        "contribution": 8
+      }
+    ],
+    "failureCases": [
+      {
+        "taskId": "Z-2026-012",
+        "title": "主动规划下一阶段",
+        "projectId": "test-project",
+        "reason": "只整理了历史信息，缺少主动推进建议。",
+        "improvement": "需要和中书令配合，由中书令输出下一步。"
+      }
+    ],
+    "promotionAdvice": {
+      "summary": "稳定性高，适合沉淀项目记忆和决策记录。",
+      "risk": "主动推进较弱，容易停留在归档层。",
+      "suggestion": "继续担任归档角色，并增加索引与摘要质量要求。",
+      "condition": "若连续 5 次归档可被任务中心直接引用，可从正五品升为从四品。"
+    },
+    "timeline": [
+      {
+        "date": "2026-06-01",
+        "event": "整理项目状态摘要",
+        "type": "success"
+      },
+      {
+        "date": "2026-06-03",
+        "event": "归档验收决策记录",
+        "type": "success"
+      },
+      {
+        "date": "2026-06-04",
+        "event": "获得记忆归档标签",
+        "type": "tag"
+      }
+    ]
+  },
+  {
+    "officialId": "wukong",
+    "recommendedPosition": "高强度执行 / 复杂调试攻坚",
+    "topPartners": [
+      {
+        "officialId": "censorate",
+        "name": "Censorate",
+        "reason": "Strong execution needs strong review as a guardrail.",
+        "collaborationScore": 85
+      },
+      {
+        "officialId": "works",
+        "name": "Works Office",
+        "reason": "Good pair for urgent development work.",
+        "collaborationScore": 83
+      },
+      {
+        "officialId": "tangmonk",
+        "name": "Tang Monk",
+        "reason": "Objective constraints reduce over-expansion risk.",
+        "collaborationScore": 76
+      }
+    ],
+    "recentEvaluation": {
+      "summary": "High execution intensity, with risk awareness still improving.",
+      "strength": "Moves pressure tasks quickly.",
+      "risk": "May expand the change scope too far.",
+      "nextSuggestion": "Use for urgent work only with Censorate or Tang Monk guardrails."
+    },
+    "capabilities": {
+      "execution": 98,
+      "planning": 58,
+      "review": 56,
+      "research": 52,
+      "stability": 70,
+      "creativity": 78,
+      "costControl": 42,
+      "riskAwareness": 54
+    },
+    "bestFor": [
+      "复杂调试",
+      "批量修复",
+      "高强度执行",
+      "快速原型",
+      "性能攻坚"
+    ],
+    "notFor": [
+      "严格范围控制",
+      "成本评估",
+      "长期合规审查"
+    ],
+    "taskFit": [
+      {
+        "type": "代码实现",
+        "score": 98
+      },
+      {
+        "type": "复杂调试",
+        "score": 96
+      },
+      {
+        "type": "批量任务",
+        "score": 92
+      },
+      {
+        "type": "风险检查",
+        "score": 48
+      },
+      {
+        "type": "成本控制",
+        "score": 28
+      },
+      {
+        "type": "长期规划",
+        "score": 42
+      }
+    ],
+    "successCases": [
+      {
+        "taskId": "Z-2026-013",
+        "title": "批量修复页面状态样式",
+        "projectId": "coffee-platform",
+        "contributionNote": "短时间内修复多处状态显示问题。",
+        "contribution": 18
+      }
+    ],
+    "failureCases": [
+      {
+        "taskId": "Z-2026-014",
+        "title": "无边界组件重构",
+        "projectId": "coffee-platform",
+        "reason": "执行过猛，触及非目标模块。",
+        "improvement": "必须由唐僧或中书令先锁定修改边界。"
+      }
+    ],
+    "promotionAdvice": {
+      "summary": "执行爆发力极强，适合攻坚和批量修复。",
+      "risk": "偶尔越界重构，需配合范围约束。",
+      "suggestion": "用于明确目标的高强度执行，不单独负责范围开放的任务。",
+      "condition": "连续 5 次攻坚任务不越界，可从正三品升为从二品。"
+    },
+    "timeline": [
+      {
+        "date": "2026-06-01",
+        "event": "完成批量样式修复",
+        "type": "success"
+      },
+      {
+        "date": "2026-06-02",
+        "event": "因越界重构收到一次警告",
+        "type": "warning"
+      },
+      {
+        "date": "2026-06-04",
+        "event": "获得攻坚执行标签",
+        "type": "tag"
+      }
+    ]
+  },
+  {
+    "officialId": "bajie",
+    "recommendedPosition": "创意发散 / 交互点子探索",
+    "topPartners": [
+      {
+        "officialId": "academy",
+        "name": "Academy",
+        "reason": "Research structure turns divergent ideas into options.",
+        "collaborationScore": 79
+      },
+      {
+        "officialId": "council",
+        "name": "Strategy Council",
+        "reason": "Combines creative options with strategic direction.",
+        "collaborationScore": 77
+      },
+      {
+        "officialId": "secretariat",
+        "name": "Secretariat",
+        "reason": "Central dispatch turns ideas into executable tasks.",
+        "collaborationScore": 73
+      }
+    ],
+    "recentEvaluation": {
+      "summary": "Active creative output; useful for exploration.",
+      "strength": "Generates varied alternatives and product angles.",
+      "risk": "Can drift away from the main objective.",
+      "nextSuggestion": "Use early for ideation, then let Tang Monk or Secretariat narrow scope."
+    },
+    "capabilities": {
+      "execution": 46,
+      "planning": 52,
+      "review": 36,
+      "research": 58,
+      "stability": 48,
+      "creativity": 96,
+      "costControl": 34,
+      "riskAwareness": 40
+    },
+    "bestFor": [
+      "脑暴",
+      "命名",
+      "交互点子",
+      "空状态文案",
+      "多方案探索"
+    ],
+    "notFor": [
+      "严格审查",
+      "长期成本控制",
+      "高风险发布判断"
+    ],
+    "taskFit": [
+      {
+        "type": "创意发散",
+        "score": 98
+      },
+      {
+        "type": "命名",
+        "score": 92
+      },
+      {
+        "type": "交互点子",
+        "score": 88
+      },
+      {
+        "type": "代码实现",
+        "score": 38
+      },
+      {
+        "type": "风险检查",
+        "score": 26
+      },
+      {
+        "type": "成本控制",
+        "score": 24
+      }
+    ],
+    "successCases": [
+      {
+        "taskId": "Z-2026-015",
+        "title": "Agent OS 模块命名探索",
+        "projectId": "test-project",
+        "contributionNote": "提供多组命名方向，保留中国化语义但不影响现代 UI。",
+        "contribution": 9
+      }
+    ],
+    "failureCases": [
+      {
+        "taskId": "Z-2026-016",
+        "title": "任务权限边界设计",
+        "projectId": "test-project",
+        "reason": "方案过于发散，缺少约束。",
+        "improvement": "发散任务必须由唐僧补充边界，由中书令收敛。"
+      }
+    ],
+    "promotionAdvice": {
+      "summary": "创造力突出，适合在早期探索阶段打开思路。",
+      "risk": "容易发散过度，需要明确收敛标准。",
+      "suggestion": "用于命名、文案、交互探索，不独立承担审查或权限决策。",
+      "condition": "若连续 4 次创意输出被产品采用，可从从五品升为正五品。"
+    },
+    "timeline": [
+      {
+        "date": "2026-06-01",
+        "event": "提出多组模块命名方向",
+        "type": "success"
+      },
+      {
+        "date": "2026-06-02",
+        "event": "因范围发散被唐僧要求收敛",
+        "type": "warning"
+      },
+      {
+        "date": "2026-06-04",
+        "event": "获得创意发散标签",
+        "type": "tag"
+      }
+    ]
+  },
+  {
+    "officialId": "tangmonk",
+    "recommendedPosition": "目标约束 / 范围边界管理",
+    "topPartners": [
+      {
+        "officialId": "secretariat",
+        "name": "Secretariat",
+        "reason": "Defines objectives and acceptance boundaries together.",
+        "collaborationScore": 86
+      },
+      {
+        "officialId": "wukong",
+        "name": "Wukong",
+        "reason": "Keeps high-intensity execution from overreaching.",
+        "collaborationScore": 80
+      },
+      {
+        "officialId": "censorate",
+        "name": "Censorate",
+        "reason": "Combines objective constraints with review standards.",
+        "collaborationScore": 78
+      }
+    ],
+    "recentEvaluation": {
+      "summary": "Stable objective guardrail and acceptance boundary role.",
+      "strength": "Protects goal clarity and acceptance principles.",
+      "risk": "Can slow momentum when over-applied.",
+      "nextSuggestion": "Join high-risk work early to define constraints and acceptance rules."
+    },
+    "capabilities": {
+      "execution": 42,
+      "planning": 84,
+      "review": 82,
+      "research": 62,
+      "stability": 94,
+      "creativity": 30,
+      "costControl": 68,
+      "riskAwareness": 90
+    },
+    "bestFor": [
+      "边界控制",
+      "目标复述",
+      "禁止事项管理",
+      "范围审查",
+      "验收前约束"
+    ],
+    "notFor": [
+      "快速执行",
+      "创意发散",
+      "大量代码实现"
+    ],
+    "taskFit": [
+      {
+        "type": "范围管理",
+        "score": 96
+      },
+      {
+        "type": "目标约束",
+        "score": 94
+      },
+      {
+        "type": "风险意识",
+        "score": 88
+      },
+      {
+        "type": "代码实现",
+        "score": 24
+      },
+      {
+        "type": "创意发散",
+        "score": 20
+      },
+      {
+        "type": "技术调研",
+        "score": 54
+      }
+    ],
+    "successCases": [
+      {
+        "taskId": "Z-2026-004",
+        "title": "制定 Agent OS 第一阶段方向",
+        "projectId": "test-project",
+        "contributionNote": "明确不做登录、数据库、真实 Agent 调用和复杂权限。",
+        "contribution": 13
+      }
+    ],
+    "failureCases": [
+      {
+        "taskId": "Z-2026-017",
+        "title": "紧急 Bug 修复协助",
+        "projectId": "coffee-platform",
+        "reason": "约束说明过长，影响修复节奏。",
+        "improvement": "紧急场景只输出三条硬边界。"
+      }
+    ],
+    "promotionAdvice": {
+      "summary": "目标约束和风险意识稳定，是防止越界的重要角色。",
+      "risk": "推进速度偏慢，容易让执行节奏变重。",
+      "suggestion": "继续负责范围边界和禁止事项，不作为执行主力。",
+      "condition": "若连续 5 次阻止越界且不拖慢任务，可从正四品升为从三品。"
+    },
+    "timeline": [
+      {
+        "date": "2026-06-01",
+        "event": "锁定第一阶段禁止事项",
+        "type": "success"
+      },
+      {
+        "date": "2026-06-02",
+        "event": "一次紧急任务约束说明过长",
+        "type": "warning"
+      },
+      {
+        "date": "2026-06-04",
+        "event": "获得范围守护标签",
+        "type": "tag"
+      }
+    ]
+  }
+]

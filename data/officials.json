@@ -1,0 +1,205 @@
+[
+  {
+    "id": "secretariat",
+    "name": "中书令",
+    "role": "总调度",
+    "model": "GPT-5 Planner",
+    "strengths": [
+      "任务拆解",
+      "跨部门协调",
+      "优先级判断"
+    ],
+    "weaknesses": [
+      "容易保守",
+      "需要明确边界"
+    ],
+    "status": "执行中",
+    "successRate": 92,
+    "totalTasks": 48,
+    "contribution": 860,
+    "rank": "正二品",
+    "titleEn": "Steward"
+  },
+  {
+    "id": "works",
+    "name": "工部",
+    "role": "执行开发",
+    "model": "GPT-5 Codex",
+    "strengths": [
+      "前端实现",
+      "后端脚手架",
+      "Bug 修复"
+    ],
+    "weaknesses": [
+      "容易忽略产品语气"
+    ],
+    "status": "执行中",
+    "successRate": 89,
+    "totalTasks": 76,
+    "contribution": 1120,
+    "rank": "正三品",
+    "titleEn": "Builder"
+  },
+  {
+    "id": "censorate",
+    "name": "御史台",
+    "role": "审查监督",
+    "model": "Hermes / DeepSeek V4 Flash（临时兼任）",
+    "strengths": [
+      "代码审查",
+      "风险识别",
+      "验收清单",
+      "长上下文审计"
+    ],
+    "weaknesses": [
+      "倾向提高门槛",
+      "需 API Key 维护"
+    ],
+    "status": "执行中",
+    "successRate": 94,
+    "totalTasks": 61,
+    "contribution": 990,
+    "rank": "从二品",
+    "titleEn": "Auditor"
+  },
+  {
+    "id": "academy",
+    "name": "翰林院",
+    "role": "研究谋划",
+    "model": "GPT-5 Research",
+    "strengths": [
+      "调研",
+      "技术选型",
+      "方案比较"
+    ],
+    "weaknesses": [
+      "执行速度一般"
+    ],
+    "status": "空闲",
+    "successRate": 87,
+    "totalTasks": 34,
+    "contribution": 610,
+    "rank": "正四品",
+    "titleEn": "Analyst"
+  },
+  {
+    "id": "revenue",
+    "name": "户部",
+    "role": "成本与资源",
+    "model": "GPT-5 Analyst",
+    "strengths": [
+      "成本评估",
+      "资源盘点",
+      "效率分析"
+    ],
+    "weaknesses": [
+      "对 UI 细节敏感度较低"
+    ],
+    "status": "归档",
+    "successRate": 84,
+    "totalTasks": 22,
+    "contribution": 430,
+    "rank": "从四品",
+    "titleEn": "Archivist"
+  },
+  {
+    "id": "council",
+    "name": "军机处",
+    "role": "战略规划",
+    "model": "Hermes / DeepSeek V4 Flash（临时兼任）",
+    "strengths": [
+      "路线图",
+      "商业方向",
+      "取舍判断"
+    ],
+    "weaknesses": [
+      "需要执行部门落地"
+    ],
+    "status": "执行中",
+    "successRate": 90,
+    "totalTasks": 29,
+    "contribution": 700,
+    "rank": "正三品",
+    "titleEn": "Strategist"
+  },
+  {
+    "id": "archive",
+    "name": "沙僧",
+    "role": "记忆归档",
+    "model": "GPT-5 Memory",
+    "strengths": [
+      "资料整理",
+      "上下文归档",
+      "决策追踪"
+    ],
+    "weaknesses": [
+      "主动推进较弱"
+    ],
+    "status": "归档",
+    "successRate": 91,
+    "totalTasks": 41,
+    "contribution": 640,
+    "rank": "正五品",
+    "titleEn": "Custodian"
+  },
+  {
+    "id": "wukong",
+    "name": "孙悟空",
+    "role": "高强度执行",
+    "model": "GPT-5 Turbo Executor",
+    "strengths": [
+      "快速实现",
+      "复杂调试",
+      "批量任务"
+    ],
+    "weaknesses": [
+      "偶尔越界重构"
+    ],
+    "status": "归档",
+    "successRate": 86,
+    "totalTasks": 88,
+    "contribution": 1180,
+    "rank": "正三品",
+    "titleEn": "Agent"
+  },
+  {
+    "id": "bajie",
+    "name": "猪八戒",
+    "role": "发散创意",
+    "model": "GPT-5 Creative",
+    "strengths": [
+      "脑暴",
+      "命名",
+      "交互点子"
+    ],
+    "weaknesses": [
+      "需要收敛约束"
+    ],
+    "status": "归档",
+    "successRate": 78,
+    "totalTasks": 19,
+    "contribution": 360,
+    "rank": "从五品",
+    "titleEn": "Agent"
+  },
+  {
+    "id": "tangmonk",
+    "name": "唐僧",
+    "role": "目标约束",
+    "model": "GPT-5 Guardrails",
+    "strengths": [
+      "边界控制",
+      "目标复述",
+      "范围管理"
+    ],
+    "weaknesses": [
+      "推进速度慢"
+    ],
+    "status": "归档",
+    "successRate": 88,
+    "totalTasks": 25,
+    "contribution": 520,
+    "rank": "正四品",
+    "titleEn": "Mentor"
+  }
+]

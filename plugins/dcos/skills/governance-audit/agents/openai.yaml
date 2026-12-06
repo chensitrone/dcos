@@ -1,0 +1,4 @@
+interface:
+  display_name: "DCOS Governance Audit"
+  short_description: "Trace DCOS evidence and governance timelines safely"
+  default_prompt: "Use $governance-audit to show the deterministic audit timeline for this DCOS decision."

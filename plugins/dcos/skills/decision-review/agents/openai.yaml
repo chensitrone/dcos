@@ -1,0 +1,4 @@
+interface:
+  display_name: "DCOS Decision Review"
+  short_description: "Review DCOS decisions with role evidence and risks"
+  default_prompt: "Use $decision-review to review pending DCOS decisions and recommend the next safe action."

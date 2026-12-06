@@ -1,0 +1,23 @@
+{
+  "name": "dcos",
+  "version": "0.1.2",
+  "description": "Local-first Digital Court OS governance workflows and audited MCP tools.",
+  "author": {
+    "name": "Digital Court OS"
+  },
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "DCOS",
+    "shortDescription": "Govern decisions, tasks, and audits locally",
+    "longDescription": "DCOS provides local-first decision review, controlled task orchestration, governance audit, and project diagnosis backed by the existing Digital Court OS API.",
+    "developerName": "Digital Court OS",
+    "category": "Productivity",
+    "capabilities": ["Interactive", "Read", "Write"],
+    "defaultPrompt": [
+      "Use DCOS to show current pending decisions.",
+      "Audit the timeline for this DCOS decision.",
+      "Diagnose the three most important DCOS blockers."
+    ]
+  },
+  "mcpServers": "./.mcp.json"
+}

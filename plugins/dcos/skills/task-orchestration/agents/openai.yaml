@@ -1,0 +1,4 @@
+interface:
+  display_name: "DCOS Task Orchestration"
+  short_description: "Turn approved decisions into controlled DCOS tasks"
+  default_prompt: "Use $task-orchestration to plan a DCOS execution task from an approved decision."

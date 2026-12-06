@@ -1,0 +1,52 @@
+schemaVersion: 1
+loadingPolicy: "L0 -> L1 -> L2"
+updatedAt: "2026-11-27"
+
+contracts:
+  - id: task-context
+    path: docs/contracts/task-context.md
+    l0Summary: "多项目派单与跨会话执行时显式注入无状态 DCOS_TASK_CONTEXT 四字段快照，禁用全局默认项目。"
+    triggers:
+      - 多项目派单
+      - 并发 Agent
+      - 恢复跨会话
+      - DCOS_TASK_CONTEXT
+      - workspacePath
+      - projectId
+    projects:
+      - all
+
+  - id: stage-errors
+    path: docs/contracts/stage-errors.md
+    l0Summary: "鉴权、上下文、写入闸门或交审失败按 auth -> context -> write-gate -> review 四段显式终止，零自动重试。"
+    triggers:
+      - 鉴权失败
+      - 写入闸门
+      - RULE-WRITE-001
+      - 交审失败
+      - 外部桥接
+      - DcosStageError
+    projects:
+      - all
+
+  - id: bounded-query
+    path: docs/contracts/bounded-query.md
+    l0Summary: "统计看板与日志查询严格区分单页 list 与有界分片 scan，并强制标注官方实盘与派生估算双口径。"
+    triggers:
+      - 统计看板
+      - 日志拉取
+      - 有界查询
+      - 双口径
+      - bounded-query
+      - 经营分析
+    projects:
+      - all
+
+memoryVault:
+  approvedReadOnly: true
+  agentWriteForbidden: true
+  defaultApprovedDir: "C:\\Users\\chens\\Documents\\wiki-obsidian\\memory\\approved"
+  defaultInboxDir: "C:\\Users\\chens\\Documents\\wiki-obsidian\\memory\\inbox"
+  indexCommand: "npm run memory:index"
+  proposalWriteCommand: "npm run memory:index -- --write-inbox"
+  loadingRule: "首次接手先读取 L0 索引（只展开非空且命中当前项目/任务的文档），跳过空占位文件以节省上下文。"

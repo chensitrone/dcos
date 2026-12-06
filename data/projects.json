@@ -1,0 +1,55 @@
+[
+  {
+    "id": "digital-court-os",
+    "name": "Digital Court OS",
+    "path": ".",
+    "type": "AI Agent Control Plane (Next.js)",
+    "phase": "v0.1.0-alpha",
+    "techStack": [
+      "Next.js 16",
+      "React 19",
+      "TypeScript",
+      "Tailwind CSS",
+      "MCP",
+      "Local JSON"
+    ],
+    "currentIssues": [
+      "3-state write governance (allow / escalate / deny) active",
+      "Cross-process file locking and CAS drift guard enabled"
+    ],
+    "prohibitions": [
+      "No external database required",
+      "No self-approval or auto-done bypass",
+      "Isolated DCOS_HUMAN_SIGNOFF_TOKEN required for finalization"
+    ],
+    "linkedAgents": [
+      "secretariat",
+      "works",
+      "censorate",
+      "academy"
+    ],
+    "projectLocalPath": "."
+  },
+  {
+    "id": "demo-workspace",
+    "name": "Demo Governance Workspace",
+    "path": "./.demo-data",
+    "type": "Sanitized Sandbox",
+    "phase": "Demo",
+    "techStack": [
+      "TypeScript",
+      "Vitest",
+      "MCP"
+    ],
+    "currentIssues": [],
+    "prohibitions": [
+      "Isolated from production runtime state"
+    ],
+    "linkedAgents": [
+      "secretariat",
+      "works",
+      "censorate"
+    ],
+    "projectLocalPath": "./.demo-data"
+  }
+]

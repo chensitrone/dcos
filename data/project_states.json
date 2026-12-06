@@ -1,0 +1,23 @@
+[
+  {
+    "projectId": "digital-court-os",
+    "currentPhase": "v0.1.0-alpha",
+    "techStack": ["Next.js 16", "React 19", "TypeScript", "Tailwind CSS", "MCP", "Local JSON"],
+    "completedItems": [
+      "3-state write governance (allow / escalate / deny)",
+      "Cross-process file locking and CAS drift guard",
+      "Isolated DCOS_HUMAN_SIGNOFF_TOKEN finalization"
+    ],
+    "currentIssues": [],
+    "prohibitions": [
+      "No external database required",
+      "No self-approval or auto-done bypass"
+    ],
+    "shortTermGoals": [
+      "30-second npm run demo onboarding"
+    ],
+    "longTermGoals": [
+      "Local-first multi-agent governance standard"
+    ]
+  }
+]

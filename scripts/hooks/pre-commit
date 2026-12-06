@@ -1,0 +1,8 @@
+#!/bin/sh
+# court_board.json 提交前校验：拦截枚举污染/字段缺失/编码破坏入库。
+# 安装：git config core.hooksPath scripts/hooks
+# （scripts/hooks 随仓库版本化，换机后重跑上面一条命令即可恢复。）
+node "$(git rev-parse --show-toplevel)/scripts/validate-court-board.mjs" || {
+  echo "[pre-commit] court_board.json 校验失败，提交已阻断。修复后重试，或用 --no-verify 显式跳过（不建议）。"
+  exit 1
+}

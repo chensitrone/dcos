@@ -1,0 +1,41 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node 'C:\\Users\\chens\\AI-Workspace\\digital-court-os\\.codex\\hooks\\typecheck.mjs'"
+          },
+          {
+            "type": "command",
+            "command": "node 'C:\\Users\\chens\\AI-Workspace\\digital-court-os\\.codex\\hooks\\lint.mjs'"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node 'C:\\Users\\chens\\AI-Workspace\\digital-court-os\\scripts\\codex-review-hook.mjs' stop"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node 'C:\\Users\\chens\\AI-Workspace\\digital-court-os\\scripts\\codex-review-hook.mjs' user-prompt"
+          }
+        ]
+      }
+    ]
+  }
+}

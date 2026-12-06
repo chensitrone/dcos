@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "dcos": {
+      "command": "node",
+      "args": ["./mcp-server/scripts/run-verified.mjs"],
+      "cwd": ".",
+      "env_vars": ["DCOS_BASE_URL", "DCOS_API_KEY"],
+      "tool_timeout_sec": 30
+    }
+  }
+}

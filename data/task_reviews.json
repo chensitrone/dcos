@@ -1,0 +1,28 @@
+[
+  {
+    "id": "REV-001",
+    "taskId": "TASK-001",
+    "projectId": "digital-court-os",
+    "ownerId": "works",
+    "reviewerId": "censorate",
+    "result": "成功",
+    "contributionDelta": 15,
+    "createdAt": "2026-12-05",
+    "reviewedAt": "2026-12-05 18:00",
+    "summary": "Verified atomic wx file lock, stale-lock recovery, and SHA-256 CAS verification.",
+    "taskBackground": "Multi-agent concurrent writes require deterministic serialization and drift detection.",
+    "executionSummary": "Implemented withFileLock and computeTaskResourceHash in lib/mcp-bridge/governance.ts.",
+    "reviewComment": "Clean boundaries and comprehensive unit test coverage.",
+    "successReasons": [
+      "Cross-process lock",
+      "CAS drift check"
+    ],
+    "failureReasons": [],
+    "lessons": [
+      "Always re-verify resourceHash inside the lock before atomic rename."
+    ],
+    "nextRecommendedOwnerId": "works",
+    "nextWarnings": [],
+    "agentImpact": []
+  }
+]

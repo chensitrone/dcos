@@ -1,0 +1,36 @@
+[
+  {
+    "id": "TASK-001",
+    "projectId": "digital-court-os",
+    "title": "Implement cross-process file lock and SHA-256 CAS drift guard",
+    "description": "Prevent concurrent multi-agent write collisions with atomic wx lock and expectedResourceHash.",
+    "priority": "高",
+    "ownerId": "works",
+    "reviewerId": "censorate",
+    "status": "已完成",
+    "createdAt": "2026-12-05",
+    "dueAt": "2026-12-06",
+    "executionLog": [
+      "Implemented withFileLock and computeTaskResourceHash in lib/mcp-bridge/governance.ts"
+    ],
+    "reviewResult": "通过",
+    "riskLevel": "高"
+  },
+  {
+    "id": "TASK-002",
+    "projectId": "digital-court-os",
+    "title": "Add 3-state Hold queue and Agent Hub onboarding drawer",
+    "description": "Zero-latency reads; allow/escalate/deny writes; 1-click mcp_config.json & config.yaml export.",
+    "priority": "高",
+    "ownerId": "works",
+    "reviewerId": "censorate",
+    "status": "进行中",
+    "createdAt": "2026-12-05",
+    "dueAt": "2026-12-07",
+    "executionLog": [
+      "Added /api/collab/bridge-holds and /api/collab/agents routes"
+    ],
+    "reviewResult": "待审查",
+    "riskLevel": "中"
+  }
+]

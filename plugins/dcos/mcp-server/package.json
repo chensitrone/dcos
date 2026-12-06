@@ -1,0 +1,24 @@
+{
+  "name": "@digital-court-os/dcos-mcp-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --target=node20 --outfile=dist/server.bundle.mjs",
+    "provenance:attest": "node scripts/attest-provenance.mjs",
+    "provenance:verify": "node scripts/verify-provenance.mjs",
+    "smoke:local": "node scripts/smoke-local.mjs",
+    "typecheck": "tsc --project tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.30.0",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "25.9.1",
+    "esbuild": "0.28.2",
+    "typescript": "5.7.2",
+    "vitest": "4.1.10"
+  }
+}

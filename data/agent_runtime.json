@@ -1,0 +1,183 @@
+[
+  {
+    "officialId": "secretariat",
+    "runtimeName": "Human",
+    "provider": "human",
+    "model": "Human",
+    "interface": "manual",
+    "role": "最终协调、任务确认与高成本 Agent 调用判断",
+    "capabilities": [
+      "最终协调",
+      "任务确认",
+      "成本控制",
+      "是否调用高价 Agent 的判断"
+    ],
+    "costLevel": "low",
+    "executionType": "coordination",
+    "enabled": true,
+    "usageNote": "中书令是人工协调者，只负责是否派发、派给谁、是否需要高成本终审和是否拆分任务。"
+  },
+  {
+    "officialId": "works",
+    "runtimeName": "Codex",
+    "provider": "codex",
+    "model": "Codex Plus",
+    "interface": "cli",
+    "role": "代码实现、Bug 修复、页面优化与小范围重构",
+    "capabilities": [
+      "代码实现",
+      "Bug 修复",
+      "页面优化",
+      "小范围重构"
+    ],
+    "costLevel": "medium",
+    "executionType": "implementation",
+    "enabled": true,
+    "usageNote": "工部只负责执行明确边界的实现任务；涉及认证、权限、数据库、支付、消息系统或大规模重构时必须先请求御史台终审。"
+  },
+  {
+    "officialId": "censorate",
+    "runtimeName": "Hermes",
+    "provider": "deepseek",
+    "model": "DeepSeek V4 Flash",
+    "interface": "local-agent-workbench",
+    "role": "高风险终审、架构审查、权限审查、数据库审查与上线前检查",
+    "capabilities": [
+      "高风险终审",
+      "架构审查",
+      "权限审查",
+      "数据库审查",
+      "上线前检查",
+      "长上下文审计",
+      "大 PR 多轮审查"
+    ],
+    "costLevel": "low",
+    "executionType": "review",
+    "enabled": true,
+    "usageNote": "Claude Max 账号被封申诉中；临时由 Hermes (DeepSeek V4 Flash) 兼任御史台审查。恢复后归还。"
+  },
+  {
+    "officialId": "academy",
+    "runtimeName": "Hermes",
+    "provider": "deepseek",
+    "model": "DeepSeek V4 Pro",
+    "interface": "local-agent-workbench",
+    "role": "产品分析、UI 审查、需求拆解、长上下文整理与用户研究",
+    "capabilities": [
+      "产品分析",
+      "UI 审查",
+      "用户研究",
+      "需求拆解",
+      "长上下文整理",
+      "页面问题审查"
+    ],
+    "costLevel": "low",
+    "executionType": "analysis",
+    "enabled": true,
+    "usageNote": "Hermes 是独立分析工作台，不负责写代码；输出应转化为工部可执行任务。"
+  },
+  {
+    "officialId": "council",
+    "runtimeName": "Hermes",
+    "provider": "deepseek",
+    "model": "GLM-5.2 (Nous Portal)",
+    "interface": "local-agent-workbench",
+    "role": "战略规划、路线图、复杂推理、优先级判断与商业分析",
+    "capabilities": [
+      "战略规划",
+      "路线图",
+      "复杂推理",
+      "优先级判断",
+      "商业分析",
+      "Alpha 测试计划"
+    ],
+    "costLevel": "low",
+    "executionType": "planning",
+    "enabled": true,
+    "usageNote": "Reasonix 命令未配置；临时由 Hermes (DeepSeek V4 Flash) 兼任军机处战略规划。"
+  },
+  {
+    "officialId": "finance",
+    "runtimeName": "Human",
+    "provider": "human",
+    "model": "Human",
+    "interface": "manual",
+    "role": "成本与资源观察",
+    "capabilities": [
+      "成本约束",
+      "资源评估"
+    ],
+    "costLevel": "low",
+    "executionType": "planning",
+    "enabled": false,
+    "usageNote": "第一阶段暂不绑定真实执行器。"
+  },
+  {
+    "officialId": "archive",
+    "runtimeName": "Human",
+    "provider": "human",
+    "model": "Human",
+    "interface": "manual",
+    "role": "归档与组织记忆维护",
+    "capabilities": [
+      "归档",
+      "组织记忆",
+      "记录整理"
+    ],
+    "costLevel": "low",
+    "executionType": "analysis",
+    "enabled": false,
+    "usageNote": "第一阶段暂不绑定真实执行器。"
+  },
+  {
+    "officialId": "wukong",
+    "runtimeName": "Codex",
+    "provider": "codex",
+    "model": "Codex Plus",
+    "interface": "cli",
+    "role": "高强度执行占位",
+    "capabilities": [
+      "攻坚执行",
+      "批量修复",
+      "快速原型"
+    ],
+    "costLevel": "medium",
+    "executionType": "implementation",
+    "enabled": false,
+    "usageNote": "第一阶段不直接启用，避免无边界执行。"
+  },
+  {
+    "officialId": "bajie",
+    "runtimeName": "Hermes",
+    "provider": "deepseek",
+    "model": "DeepSeek V4 Pro",
+    "interface": "local-agent-workbench",
+    "role": "创意发散占位",
+    "capabilities": [
+      "创意发散",
+      "探索方案",
+      "原型构想"
+    ],
+    "costLevel": "low",
+    "executionType": "analysis",
+    "enabled": false,
+    "usageNote": "第一阶段暂不绑定真实执行器。"
+  },
+  {
+    "officialId": "tangmonk",
+    "runtimeName": "Human",
+    "provider": "human",
+    "model": "Human",
+    "interface": "manual",
+    "role": "目标约束与边界确认",
+    "capabilities": [
+      "目标约束",
+      "禁止事项",
+      "范围收敛"
+    ],
+    "costLevel": "low",
+    "executionType": "coordination",
+    "enabled": false,
+    "usageNote": "第一阶段暂不绑定真实执行器。"
+  }
+]

@@ -1,0 +1,146 @@
+[
+  {
+    "id": "DEMO-DONE-001",
+    "threadId": "thread-demo-001",
+    "fromOfficialId": "secretariat",
+    "toOfficialId": "works",
+    "type": "task",
+    "project": "DCOS",
+    "projectId": "digital-court-os",
+    "status": "done",
+    "title": "建立跨进程文件锁与资源版本哈希基线",
+    "body": "验收标准：实现 withFileLock 原子锁与 SHA-256 expectedResourceHash 校验，单测全绿。",
+    "nextAction": "已由人工终审拍板结案（Done）。",
+    "claimedBy": "demo-executor-01",
+    "claimedAt": "2026-12-05T09:00:00+08:00",
+    "createdAt": "2026-12-05T08:30:00+08:00",
+    "updatedAt": "2026-12-05T10:15:00+08:00",
+    "lastReview": {
+      "verdict": "PASS",
+      "reasonCodes": [],
+      "findings": [],
+      "reviewerId": "demo-yushitai-01",
+      "reviewedAt": "2026-12-05T10:05:00+08:00",
+      "requiresHumanConfirmation": true
+    },
+    "comments": [
+      {
+        "ts": "2026-12-05T10:05:00+08:00",
+        "role": "御史台",
+        "type": "审核",
+        "verdict": "通过",
+        "body": "【御史台只读审查：PASS】锁文件与哈希校验逻辑清晰，边界测试齐全。"
+      },
+      {
+        "ts": "2026-12-05T10:15:00+08:00",
+        "role": "中书令/demo-human",
+        "type": "审核",
+        "verdict": "通过",
+        "body": "【人工终审拍板：Approve → Done】核验通过，准予结案。"
+      }
+    ]
+  },
+  {
+    "id": "DEMO-READY-002",
+    "threadId": "thread-demo-002",
+    "fromOfficialId": "secretariat",
+    "toOfficialId": "works",
+    "type": "task",
+    "project": "DCOS",
+    "projectId": "digital-court-os",
+    "status": "open",
+    "blockedBy": [
+      "DEMO-DONE-001"
+    ],
+    "title": "接入只读零延迟查询缓存与任务列表字段精简",
+    "body": "验收标准：dcos_list_unblocked_tasks 零延迟直通并返回 resourceHash 与 boardHash，不触发写锁。",
+    "nextAction": "前置依赖 DEMO-DONE-001 已完成，可由执行 Agent 通过 MCP 领单。",
+    "createdAt": "2026-12-05T10:20:00+08:00",
+    "updatedAt": "2026-12-05T10:20:00+08:00",
+    "comments": []
+  },
+  {
+    "id": "DEMO-PROG-003",
+    "threadId": "thread-demo-003",
+    "fromOfficialId": "secretariat",
+    "toOfficialId": "works",
+    "type": "task",
+    "project": "DCOS",
+    "projectId": "digital-court-os",
+    "status": "in_progress",
+    "title": "补充多 Agent 并发写漂移（CAS）集成测试",
+    "body": "验收标准：模拟两个执行者持同一 resourceHash 并发提交，后者必须收到 RESOURCE_DRIFT_CONFLICT 且不覆盖前者。",
+    "nextAction": "执行 Agent 正在补充并发冲突用例，完成后提审。",
+    "claimedBy": "demo-executor-01",
+    "claimedAt": "2026-12-05T10:40:00+08:00",
+    "createdAt": "2026-12-05T10:30:00+08:00",
+    "updatedAt": "2026-12-05T10:40:00+08:00",
+    "comments": [
+      {
+        "ts": "2026-12-05T10:40:00+08:00",
+        "role": "executor/demo-executor-01",
+        "type": "汇报",
+        "body": "[MCP 领单] 已领取 DEMO-PROG-003，进入测试编写阶段。"
+      }
+    ]
+  },
+  {
+    "id": "DEMO-SIGN-004",
+    "threadId": "thread-demo-004",
+    "fromOfficialId": "secretariat",
+    "toOfficialId": "works",
+    "type": "task",
+    "project": "DCOS",
+    "projectId": "digital-court-os",
+    "status": "needs_human",
+    "title": "隔离人类终审令牌（DCOS_HUMAN_SIGNOFF_TOKEN）并封堵通用写绕过",
+    "body": "验收标准：通用 DCOS_WRITE_TOKEN 调用 /api/collab/signoff、/api/collab/bridge-holds 或 POST /api/court-board (needs_human→done) 均被拒绝。",
+    "nextAction": "御史台只读审查已 PASS，等待中书令在 /collab 终审拍板结案（Done）。",
+    "claimedBy": "demo-executor-01",
+    "claimedAt": "2026-12-05T11:00:00+08:00",
+    "createdAt": "2026-12-05T10:50:00+08:00",
+    "updatedAt": "2026-12-05T11:30:00+08:00",
+    "lastReview": {
+      "verdict": "PASS",
+      "reasonCodes": [],
+      "findings": [],
+      "reviewerId": "demo-yushitai-01",
+      "reviewedAt": "2026-12-05T11:30:00+08:00",
+      "requiresHumanConfirmation": true
+    },
+    "comments": [
+      {
+        "ts": "2026-12-05T11:30:00+08:00",
+        "role": "御史台",
+        "type": "审核",
+        "verdict": "通过",
+        "body": "【御史台只读审查：PASS（待人工最终确认）】\n审查人：demo-yushitai-01\n摘要：已验证物理隔离令牌与公共状态机拦截，无阻断性缺陷。\n结案闸门：等待人工最终确认，未自动标为 DONE。"
+      }
+    ]
+  },
+  {
+    "id": "DEMO-REVIEW-005",
+    "threadId": "thread-demo-005",
+    "fromOfficialId": "secretariat",
+    "toOfficialId": "censorate",
+    "type": "task",
+    "project": "DCOS",
+    "projectId": "digital-court-os",
+    "status": "review_pending",
+    "title": "收敛 /collab 与 /court-board 前后端字段契约",
+    "body": "验收标准：移除前端已废弃的审核评论下拉项，修复回环免登录态 401 请求风暴。",
+    "nextAction": "已提交交审，等待御史台只读审查（可使用下方 Dry-Run 演练）。",
+    "claimedBy": "demo-executor-02",
+    "claimedAt": "2026-12-05T11:40:00+08:00",
+    "createdAt": "2026-12-05T11:35:00+08:00",
+    "updatedAt": "2026-12-05T12:00:00+08:00",
+    "comments": [
+      {
+        "ts": "2026-12-05T12:00:00+08:00",
+        "role": "executor/demo-executor-02",
+        "type": "汇报",
+        "body": "已完成前端表单对齐与懒加载改造，typecheck 与核心单测全部通过，申请御史台审查。"
+      }
+    ]
+  }
+]

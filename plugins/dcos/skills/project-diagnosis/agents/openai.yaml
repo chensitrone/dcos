@@ -1,0 +1,4 @@
+interface:
+  display_name: "DCOS Project Diagnosis"
+  short_description: "Diagnose DCOS blockers decisions and execution risks"
+  default_prompt: "Use $project-diagnosis to identify the three most important blockers in the current DCOS project."

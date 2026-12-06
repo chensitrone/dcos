@@ -1,0 +1,24 @@
+[server]
+host = "0.0.0.0"
+port = 3001
+
+[server.roles]
+control_plane = true
+data_plane = false
+
+[control_plane]
+client_ws_path = "/ws"
+node_ws_path = "/control/v1/ws"
+lease_timeout_secs = 90
+lease_scan_secs = 15
+
+[control_plane.node_ingress]
+"dcos-vol-pilot-node" = "ws://127.0.0.1:3001/ws"
+
+[runtime]
+working_dir = "/pilot/workspace"
+store_dir = "/pilot/state"
+
+[tracing]
+level = "info"
+format = "json"

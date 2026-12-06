@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "artifact": {
+    "path": "dist/server.bundle.mjs",
+    "sha256": "4a2cebd6e08f0e0dbc29a8d2a2043a64ea124f138b14d9113c6aad43d3e8ef78",
+    "sizeBytes": 1154898
+  },
+  "source": {
+    "anchorCommit": "5caff7494b9fc83fc74ed4fb4a51b01d6115b043",
+    "digest": "0e0f75ebed3b5e0cc595804fe54175fb90f3edc1dac3d136f6e2f439d8ea9160",
+    "files": [
+      {
+        "path": "package-lock.json",
+        "sha256": "e62b9ebed5957459704284b726c30968cb15132f590e2b862fd1eebee51b94d4"
+      },
+      {
+        "path": "package.json",
+        "sha256": "7447ecda26411865f18e07807ebe415e92a7152e7197c9100f56d5c8dae8cc31"
+      },
+      {
+        "path": "src/client.ts",
+        "sha256": "303a30ae5e90670a9ed0f3d3799dc01d3e11c17301a68a008356b9a26d36ad77"
+      },
+      {
+        "path": "src/index.ts",
+        "sha256": "ec6f95b3b076ffc954963202ce740e62e366705b00caa2645278dddfab8467ac"
+      },
+      {
+        "path": "src/server.ts",
+        "sha256": "af0da3ac908de8017545374ed2337f0f97acdb24b9940fafc148e3b0231df4ed"
+      },
+      {
+        "path": "src/service.ts",
+        "sha256": "84b8db6f9734e057d0b4d652ce722feaee80035bea8ae3f8ca061856f280d19b"
+      },
+      {
+        "path": "src/types.ts",
+        "sha256": "6ef7fe98ea547c8e59bd6abec9c1156e8fe842df5ef93c68fc87fb3c9107f904"
+      },
+      {
+        "path": "tsconfig.json",
+        "sha256": "01abbe0440e64332ce152f183707a576d1a657c031fdd8f5c650c1911333a7f4"
+      }
+    ]
+  },
+  "build": {
+    "script": "esbuild src/index.ts --bundle --platform=node --format=esm --target=node20 --outfile=dist/server.bundle.mjs",
+    "esbuildVersion": "0.28.2",
+    "digest": "e3b396c8eedc09049d9096d559908e2e4a8097a2d866b17a2cd6c689e3817515"
+  },
+  "authority": {
+    "role": "runnable_artifact_provenance_only",
+    "canCreateExecution": false,
+    "canChangeBoardStatus": false,
+    "canFinalize": false,
+    "canWriteExternal": false,
+    "finalTruthAuthority": false
+  },
+  "manifestDigest": "2bdfc839de5dc05783050b677a4c162ba255bb2493f95c90fc58af97a014eefc"
+}

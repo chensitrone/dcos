@@ -1,0 +1,162 @@
+[
+    {
+        "id":  "RULE-001",
+        "title":  "Large refactors must be split into tasks",
+        "sourceReviewId":  "R-2026-002",
+        "reason":  "Review history shows broad changes make acceptance difficult.",
+        "appliesTo":  [
+                          "Works Office",
+                          "Wukong"
+                      ],
+        "severity":  "high",
+        "status":  "active"
+    },
+    {
+        "id":  "RULE-002",
+        "title":  "Authentication work needs plan review first",
+        "sourceReviewId":  "R-2026-002",
+        "reason":  "Authentication tasks repeatedly exposed boundary risk.",
+        "appliesTo":  [
+                          "Works Office",
+                          "Censorate",
+                          "Academy"
+                      ],
+        "severity":  "high",
+        "status":  "active"
+    },
+    {
+        "id":  "RULE-003",
+        "title":  "Mobile UI work must include acceptance screenshots",
+        "sourceReviewId":  "R-2026-001",
+        "reason":  "Mobile UI tasks often hide layout crowding until visual evidence is checked.",
+        "appliesTo":  [
+                          "Works Office",
+                          "Censorate"
+                      ],
+        "severity":  "medium",
+        "status":  "active"
+    },
+    {
+        "id":  "RULE-004",
+        "title":  "Strategy work moves through research before execution",
+        "sourceReviewId":  "R-2026-008",
+        "reason":  "Strategic judgment needs a supporting plan before development begins.",
+        "appliesTo":  [
+                          "Strategy Council",
+                          "Academy"
+                      ],
+        "severity":  "medium",
+        "status":  "active"
+    },
+    {
+        "id":  "RULE-005",
+        "title":  "Cross-project work must be split by Secretariat",
+        "sourceReviewId":  "R-2026-005",
+        "reason":  "Work touching multiple projects creates unclear ownership.",
+        "appliesTo":  [
+                          "Secretariat",
+                          "Works Office",
+                          "Censorate"
+                      ],
+        "severity":  "high",
+        "status":  "active"
+    },
+    {
+        "id":  "RULE-006",
+        "title":  "Archive work must preserve decision evidence",
+        "sourceReviewId":  "R-2026-007",
+        "reason":  "Organization memory must trace rules and reviews back to tasks and decisions.",
+        "appliesTo":  [
+                          "Archive Keeper",
+                          "Secretariat"
+                      ],
+        "severity":  "medium",
+        "status":  "active"
+    },
+    {
+        "id":  "RULE-BEAN-001",
+        "title":  "All UI changes must pass screenshot review before code",
+        "sourceReviewId":  "R-BEAN-001",
+        "reason":  "TASK-001 found 20 issues in 61 files 鈥?executing code without visual audit creates compounding inconsistency across pages.",
+        "appliesTo":  [
+                          "Works Office",
+                          "Censorate"
+                      ],
+        "severity":  "high",
+        "status":  "active"
+    },
+    {
+        "id":  "RULE-BEAN-002",
+        "title":  "New pages must inherit global hero base class",
+        "sourceReviewId":  "R-BEAN-001",
+        "reason":  "Page headers currently split into two competing visual systems. All new pages must use the paper+decorative hero base.",
+        "appliesTo":  [
+                          "Works Office",
+                          "Censorate"
+                      ],
+        "severity":  "high",
+        "status":  "active"
+    },
+    {
+        "id":  "RULE-BEAN-003",
+        "title":  "Shift posting form order: shop鈫抰itle鈫抎escription鈫抪ayment鈫抰ime鈫抯kills鈫抪ublish",
+        "sourceReviewId":  "R-BEAN-002",
+        "reason":  "Current order buries the most important field (description) at the bottom. Top-to-bottom natural flow improves publish speed.",
+        "appliesTo":  [
+                          "Works Office"
+                      ],
+        "severity":  "medium",
+        "status":  "active"
+    },
+    {
+        "id":  "RULE-BEAN-004",
+        "title":  "Primary buttons use accent solid, secondary use text-only or muted border",
+        "sourceReviewId":  "R-BEAN-003",
+        "reason":  "Across all pages primary and secondary buttons have equal visual weight. Accent fill for primary, text-only for secondary.",
+        "appliesTo":  [
+                          "Works Office",
+                          "Censorate"
+                      ],
+        "severity":  "medium",
+        "status":  "active"
+    },
+    {
+        "id":  "RULE-BEAN-005",
+        "title":  "Irreversible operations must have modal confirmation",
+        "sourceReviewId":  "R-BEAN-004",
+        "reason":  "Withdraw, reject, and close-communication are irreversible. All such operations require modal with explicit warning.",
+        "appliesTo":  [
+                          "Works Office",
+                          "Academy",
+                          "Council"
+                      ],
+        "severity":  "high",
+        "status":  "active"
+    },
+    {
+        "id":  "RULE-BEAN-006",
+        "title":  "Reviews use tags only, blind submission, no free text",
+        "sourceReviewId":  "R-BEAN-005",
+        "reason":  "Tag-based mutual review prevents abuse 鈥?no offensive text, no revenge reviews. Blind submission until both sides complete.",
+        "appliesTo":  [
+                          "Council",
+                          "Censorate",
+                          "Secretariat"
+                      ],
+        "severity":  "medium",
+        "status":  "active"
+    },
+    {
+        "id":  "RULE-GIT-001",
+        "title":  "Works Office must commit after every completed task",
+        "sourceReviewId":  "GIT-BASELINE-2026-06-12",
+        "reason":  "Digital Court OS needs a Git baseline so final review diff, rollback, and task-level change attribution have a reliable source of truth.",
+        "appliesTo":  [
+                          "Works Office",
+                          "Censorate",
+                          "Secretariat"
+                      ],
+        "severity":  "high",
+        "status":  "active"
+    }
+]

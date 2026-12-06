@@ -1,0 +1,14 @@
+[
+  {
+    "id": "DEC-001",
+    "time": "2026-12-05 12:00",
+    "projectId": "digital-court-os",
+    "decision": "Isolate Human Sign-Off Token from Agent Write Credentials",
+    "reason": "Prevents agents holding general write tokens from self-approving or closing tasks.",
+    "participantAgentIds": ["secretariat", "censorate", "works"],
+    "affectedProjects": ["digital-court-os"],
+    "affectedAgents": ["works", "censorate"],
+    "executionStatus": "已执行",
+    "impact": "Enforces physical credential isolation across /api/collab/signoff, /api/collab/bridge-holds, and /api/human-intent-local-mvp/[runId]/decision."
+  }
+]

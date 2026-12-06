@@ -1,0 +1,22 @@
+[server]
+host = "127.0.0.1"
+port = 3001
+
+[server.roles]
+control_plane = false
+data_plane = true
+
+[data_plane]
+node_id = "dcos-vol-pilot-node"
+name = "DCOS Dedicated vol Pilot"
+control_url = "ws://vol-cp:3001/control/v1/ws"
+heartbeat_secs = 5
+snapshot_on_connect = true
+
+[runtime]
+working_dir = "/pilot/workspace"
+store_dir = "/pilot/state"
+
+[tracing]
+level = "info"
+format = "json"
