@@ -8,15 +8,14 @@ Digital Court OS 是一个本地 Agent 组织操作系统原型。它用于管�
 
 它不是招聘系统、CRM、普通任务看板或数据库后台。
 
-## 文档导航（2026-08-23 接入 GPT-TaskBoard 协调层）
+## 文档导航
 
 Agent 接手时按顺序阅读：
 
-1. `docs/status.md` — 当前真实状态与唯一 NEXT。
-2. `docs/roadmap.md` — 阶段顺序与 Stage Gate（索引；产品方向以人定）。
-3. `docs/task-board.md` — 可领取任务、Owner、依赖、Allowed Paths、验收。
-4. `docs/needs-decision.md` — 等待人工决定的问题与恢复条件。
-5. `docs/contracts/README.md` — Agent-Native 渐进式契约索引（按需加载：无状态 `DCOS_TASK_CONTEXT` 快照、四段式显式失败、有界查询与双口径指标披露）。
+1. `docs/ARCHITECTURE_FDE.md` — FDE 技术架构白皮书（三面治理闭环、跨进程锁与 CAS、人类终审凭据隔离）。
+2. `docs/mcp-bridge.md` — 本地 MCP 桥接服务与只读御史审查指南。
+3. `SECURITY.md` / `CONTRIBUTING.md` — 安全隔离边界、核心测试索引与提交规范。
+4. `docs/contracts/README.md` — Agent-Native 渐进式契约索引（按需加载：无状态 `DCOS_TASK_CONTEXT` 快照、四段式显式失败、有界查询与双口径指标披露）。
 
 权威边界：协调文档只是索引，`data/*.json` + court-board API + 服务端状态机仍是任务治理唯一权威；协调文档不得覆盖、绕过或改写运行态数据。
 

@@ -105,8 +105,188 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+interface LockFilePayload {
+  lockId: string
+  pid: number
+  createdAt: number
+  heartbeatAt?: number
+}
+
+function parseLockPayload(raw: string): LockFilePayload | null {
+  try {
+    const parsed = JSON.parse(raw) as Partial<LockFilePayload>
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      typeof parsed.lockId === "string" &&
+      parsed.lockId.length > 0 &&
+      typeof parsed.pid === "number" &&
+      Number.isInteger(parsed.pid) &&
+      typeof parsed.createdAt === "number" &&
+      Number.isFinite(parsed.createdAt)
+    ) {
+      return {
+        lockId: parsed.lockId,
+        pid: parsed.pid,
+        createdAt: parsed.createdAt,
+        heartbeatAt:
+          typeof parsed.heartbeatAt === "number" && Number.isFinite(parsed.heartbeatAt)
+            ? parsed.heartbeatAt
+            : parsed.createdAt,
+      }
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+function isLockContentionError(error: unknown): boolean {
+  const code = errorCode(error)
+  if (code === "EEXIST") return true
+  return process.platform === "win32" && (code === "EPERM" || code === "EACCES")
+}
+
+function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    const code = errorCode(error)
+    if (code === "EPERM") return true
+    if (code === "ESRCH") return false
+    return false
+  }
+}
+
+async function unlinkWithRetry(filePath: string, maxAttempts = 5): Promise<void> {
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      await fs.unlink(filePath)
+      return
+    } catch (error) {
+      const code = errorCode(error)
+      if (code === "ENOENT") return
+      if (attempt < maxAttempts && (code === "EPERM" || code === "EBUSY" || code === "EACCES")) {
+        await sleep(5 * attempt)
+        continue
+      }
+      return
+    }
+  }
+}
+
 /**
- * Cross-process atomic file lock using exclusive creation (`wx`) with stale-lock recovery.
+ * Attempts mutually-exclusive reclamation of a suspected stale lock using `${lockPath}.reclaim`.
+ * Eliminates the `stat -> unlink` TOCTOU race across multiple contending OS processes.
+ * Returns `true` if `lockPath` disappeared or was safely reclaimed (caller may retry immediately).
+ */
+async function tryReclaimStaleLock(lockPath: string, staleMs: number): Promise<boolean> {
+  let observedMtimeMs: number
+  let observedCtimeMs: number
+  try {
+    const stat = await fs.stat(lockPath)
+    const observedAgeMs = Date.now() - stat.mtimeMs
+    if (observedAgeMs <= staleMs) return false
+    observedMtimeMs = stat.mtimeMs
+    observedCtimeMs = stat.ctimeMs
+  } catch (error) {
+    return errorCode(error) === "ENOENT"
+  }
+
+  let observedLockId: string | null = null
+  try {
+    const raw = await fs.readFile(lockPath, "utf8")
+    const observed = parseLockPayload(raw)
+    const currentAgeMs = Date.now() - observedMtimeMs
+    const reclaimable =
+      observed === null || !isProcessAlive(observed.pid) || currentAgeMs > staleMs * 3
+    if (!reclaimable) return false
+    observedLockId = observed?.lockId ?? null
+  } catch (error) {
+    return errorCode(error) === "ENOENT"
+  }
+
+  const reclaimLockPath = `${lockPath}.reclaim`
+  const reclaimLockId = randomUUID()
+  const reclaimPayload = JSON.stringify({
+    lockId: reclaimLockId,
+    pid: process.pid,
+    createdAt: Date.now(),
+  })
+
+  try {
+    await fs.writeFile(reclaimLockPath, reclaimPayload, { encoding: "utf8", flag: "wx" })
+  } catch (reclaimErr) {
+    if (isLockContentionError(reclaimErr)) {
+      // Recover if a previous reclaimer process died while holding `.reclaim`.
+      try {
+        const rStat = await fs.stat(reclaimLockPath)
+        const rAgeMs = Date.now() - rStat.mtimeMs
+        if (rAgeMs > staleMs) {
+          const rRaw = await fs.readFile(reclaimLockPath, "utf8")
+          const rParsed = parseLockPayload(rRaw)
+          if (rParsed === null || !isProcessAlive(rParsed.pid) || rAgeMs > staleMs * 3) {
+            if (rParsed?.lockId) {
+              const rVerify = parseLockPayload(await fs.readFile(reclaimLockPath, "utf8"))
+              if (rVerify?.lockId === rParsed.lockId) {
+                await unlinkWithRetry(reclaimLockPath)
+              }
+            } else if (rAgeMs > staleMs * 3) {
+              await unlinkWithRetry(reclaimLockPath)
+            }
+          }
+        }
+      } catch {
+        // Concurrent release of `.reclaim`; ignore.
+      }
+      return false
+    }
+    throw reclaimErr
+  }
+
+  try {
+    const verifyStat = await fs.stat(lockPath)
+    const verifyAgeMs = Date.now() - verifyStat.mtimeMs
+    if (verifyAgeMs <= staleMs) return false
+
+    const verifyRaw = await fs.readFile(lockPath, "utf8")
+    const verifyParsed = parseLockPayload(verifyRaw)
+
+    const sameLockIdentity =
+      observedLockId !== null
+        ? verifyParsed !== null && verifyParsed.lockId === observedLockId
+        : verifyParsed === null &&
+          verifyStat.mtimeMs === observedMtimeMs &&
+          verifyStat.ctimeMs === observedCtimeMs
+
+    if (!sameLockIdentity) return false
+
+    const holderGoneOrHardExpired =
+      verifyParsed === null || !isProcessAlive(verifyParsed.pid) || verifyAgeMs > staleMs * 3
+    if (!holderGoneOrHardExpired) return false
+
+    await unlinkWithRetry(lockPath)
+    return true
+  } catch (error) {
+    return errorCode(error) === "ENOENT"
+  } finally {
+    try {
+      const rawReclaim = await fs.readFile(reclaimLockPath, "utf8")
+      const parsedReclaim = parseLockPayload(rawReclaim)
+      if (parsedReclaim?.lockId === reclaimLockId) {
+        await unlinkWithRetry(reclaimLockPath)
+      }
+    } catch {
+      // Reclaim lock already cleaned up.
+    }
+  }
+}
+
+/**
+ * Cross-process atomic file lock using exclusive creation (`wx`), active lease renewal,
+ * and mutually-exclusive stale-lock reclamation (`${lockPath}.reclaim`).
  * Shared by court-board store and MCP bridge so concurrent processes serialize cleanly.
  */
 export async function withFileLock<T>(
@@ -116,7 +296,7 @@ export async function withFileLock<T>(
 ): Promise<T> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS
   const retryDelayMs = options.retryDelayMs ?? DEFAULT_LOCK_RETRY_DELAY_MS
-  const staleMs = options.staleMs ?? DEFAULT_LOCK_STALE_MS
+  const staleMs = Math.max(50, options.staleMs ?? DEFAULT_LOCK_STALE_MS)
   const resolvedTarget = path.resolve(targetPath)
   const lockPath = path.join(path.dirname(resolvedTarget), `.${path.basename(resolvedTarget)}.lock`)
   const lockId = randomUUID()
@@ -126,42 +306,69 @@ export async function withFileLock<T>(
 
   let acquired = false
   while (!acquired) {
-    const payload = JSON.stringify({ lockId, pid: process.pid, createdAt: Date.now() })
+    const nowMs = Date.now()
+    const payload = JSON.stringify({
+      lockId,
+      pid: process.pid,
+      createdAt: nowMs,
+      heartbeatAt: nowMs,
+    })
     try {
       await fs.writeFile(lockPath, payload, { encoding: "utf8", flag: "wx" })
       acquired = true
       break
     } catch (error) {
-      if (errorCode(error) !== "EEXIST") throw error
+      if (!isLockContentionError(error)) throw error
 
-      // Check if an existing lock is stale (e.g. crashed process).
-      try {
-        const stat = await fs.stat(lockPath)
-        const ageMs = Date.now() - stat.mtimeMs
-        if (ageMs > staleMs) {
-          await fs.unlink(lockPath).catch(() => undefined)
-          continue
-        }
-      } catch {
-        // Lock was released concurrently; retry immediately.
+      const reclaimedOrReleased = await tryReclaimStaleLock(lockPath, staleMs)
+      if (reclaimedOrReleased) {
         continue
       }
 
       if (Date.now() >= deadline) {
         throw new Error(`获取文件并发锁超时（${path.basename(resolvedTarget)}），请稍后重试。`)
       }
-      await sleep(retryDelayMs)
+      const jitterMs = Math.floor(Math.random() * Math.max(2, Math.min(10, retryDelayMs)))
+      const sleepMs = Math.min(retryDelayMs + jitterMs, Math.max(1, deadline - Date.now()))
+      await sleep(sleepMs)
     }
   }
+
+  let leaseActive = true
+  let pendingHeartbeat: Promise<void> | null = null
+  const heartbeatIntervalMs = Math.max(50, Math.floor(staleMs / 3))
+  const heartbeatTimer = setInterval(() => {
+    if (!leaseActive || pendingHeartbeat) return
+    pendingHeartbeat = (async () => {
+      try {
+        const raw = await fs.readFile(lockPath, "utf8")
+        const parsed = parseLockPayload(raw)
+        if (!leaseActive || parsed?.lockId !== lockId) return
+        const now = new Date()
+        await fs.utimes(lockPath, now, now)
+      } catch {
+        // Ignore transient errors if lock is already being released.
+      } finally {
+        pendingHeartbeat = null
+      }
+    })()
+  }, heartbeatIntervalMs)
+  heartbeatTimer.unref?.()
 
   try {
     return await fn()
   } finally {
+    leaseActive = false
+    clearInterval(heartbeatTimer)
+    const inflightHeartbeat = pendingHeartbeat as Promise<void> | null
+    if (inflightHeartbeat) {
+      await inflightHeartbeat.catch(() => undefined)
+    }
     try {
       const raw = await fs.readFile(lockPath, "utf8")
-      const parsed = JSON.parse(raw) as { lockId?: string }
-      if (parsed.lockId === lockId) {
-        await fs.unlink(lockPath).catch(() => undefined)
+      const parsed = parseLockPayload(raw)
+      if (parsed?.lockId === lockId) {
+        await unlinkWithRetry(lockPath)
       }
     } catch {
       // Lock already removed or unreadable; nothing left to release.

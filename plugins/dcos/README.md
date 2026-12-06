@@ -70,7 +70,7 @@ npm.cmd run provenance:verify
 | `DCOS_BASE_URL` | 否 | DCOS 本机 origin，默认 `http://127.0.0.1:3000`。只接受 `localhost`、`127.0.0.1` 或 `::1`，不接受凭证、路径、query 或 fragment。 |
 | `DCOS_API_KEY` | 读取和确认写入 | 通过 `X-DCOS-API-Key` 请求头传给现有 API；不要写入仓库或示例文件。 |
 
-DCOS Web 服务从仓库 `.env.local` 加载凭据，不会自动把该变量传给已经运行的 Codex。插件 `.mcp.json` 的 `env_vars` 只继承启动宿主已有的环境；安装成功或新建任务不能证明密钥已传入。如果独立 stdio 传 key 后可读、宿主仍 401，应核对宿主请求是否携带鉴权头，再修复启动环境，不反复重装插件。只向新进程注入凭据的恢复方式及本机验收状态见 [当前状态](../../docs/status.md)；已有宿主运行时先保存工作并完全退出，不自动终止其他聊天，不把密钥写入共享配置、命令行或日志。启动器的只读预验不代替新宿主真实 MCP 验收。
+DCOS Web 服务从仓库 `.env.local` 加载凭据，不会自动把该变量传给已经运行的 Codex。插件 `.mcp.json` 的 `env_vars` 只继承启动宿主已有的环境；安装成功或新建任务不能证明密钥已传入。如果独立 stdio 传 key 后可读、宿主仍 401，应核对宿主请求是否携带鉴权头，再修复启动环境，不反复重装插件。只向新进程注入凭据的恢复方式及读取会话说明见 [读取会话说明](../../docs/dcos-read-session-quickstart.md)；已有宿主运行时先保存工作并完全退出，不自动终止其他聊天，不把密钥写入共享配置、命令行或日志。启动器的只读预验不代替新宿主真实 MCP 验收。
 
 `submit_role_opinion` 即使收到 `confirm=true`，仍服从现有 DCOS 服务端的默认 dry-run 规则。只有 DCOS Web 进程由操作人明确启用其本地 JSON 写入开关时才会持久化；MCP 不会自行更改该开关。
 

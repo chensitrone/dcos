@@ -69,7 +69,7 @@ the Vitest suite:
 
 | Security Invariant / 核心不变量 | Test File(s) / 真实测试文件路径 | Verified Behaviour / 核验内容 |
 | :--- | :--- | :--- |
-| **CAS drift conflict & cross-process lock** (`expectedResourceHash` → `409 RESOURCE_DRIFT_CONFLICT`) | `tests/dcos-mcp-bridge.test.ts`, `tests/court-board-store.test.ts` | Rejects stale `expectedResourceHash` before write; detects external board drift while an item is in Hold; serializes concurrent updates without clobbering. |
+| **CAS drift conflict & cross-process lock** (`expectedResourceHash` → `409 RESOURCE_DRIFT_CONFLICT`) | `tests/dcos-mcp-bridge.test.ts`, `tests/court-board-store.test.ts`, `tests/file-lock-multiprocess.test.ts` | Rejects stale `expectedResourceHash` before write; detects external board drift while an item is in Hold; verifies multi-process `withFileLock()` mutual exclusion, `.reclaim` stale-lock recovery, and active lease renewal across OS child processes. |
 | **Credential-isolated `DCOS_HUMAN_SIGNOFF_TOKEN` & completion authority** | `tests/collab-board.test.ts`, `tests/dcos-mcp-bridge.test.ts`, `tests/court-board-completion-authority.test.ts` | Rejects missing or non-isolated `DCOS_HUMAN_SIGNOFF_TOKEN` (reusing `DCOS_WRITE_TOKEN` returns `403`); blocks `DCOS_WRITE_TOKEN` on `/api/collab/signoff`, `/api/collab/bridge-holds`, and `/api/human-intent-local-mvp/[runId]/decision`; prevents public `review_pending` / `needs_human → done` bypass. |
 | **Hold queue `patchedArgs` policy re-check** | `tests/dcos-mcp-bridge.test.ts` | Escalates high-risk/overwrite calls into Hold without touching disk; re-runs full `deny` boundaries on `patchedArgs` (e.g. blocks `../approved/` path traversal with `PATH_FORBIDDEN`) and enforces `expectedResourceHash` CAS on release. |
 | **`.demo-data/` sandbox isolation** (`npm run demo`) | `tests/demo-mode-isolation.test.ts` | Refuses to seed into production `data/`; runs end-to-end Hold `patchedArgs` CAS release and human sign-off in an isolated workspace while keeping `data/court_board.json` byte-for-byte untouched. |
@@ -78,7 +78,7 @@ the Vitest suite:
 Run all core security invariant tests in one command:
 
 ```bash
-npx vitest run tests/dcos-mcp-bridge.test.ts tests/collab-board.test.ts tests/demo-mode-isolation.test.ts tests/court-board-completion-authority.test.ts tests/court-board-store.test.ts tests/dcos-operator-auth.test.ts
+npx vitest run tests/file-lock-multiprocess.test.ts tests/dcos-mcp-bridge.test.ts tests/collab-board.test.ts tests/demo-mode-isolation.test.ts tests/court-board-completion-authority.test.ts tests/court-board-store.test.ts tests/dcos-operator-auth.test.ts
 ```
 
 ## Reporting a vulnerability
