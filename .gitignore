@@ -23,7 +23,8 @@ __pycache__/
 # Generated verification artifacts
 artifacts/
 .data/
-screenshots*/
+# 仅忽略仓库根目录的临时截图；docs/screenshots/ 是 README 引用的正式配图，必须入库
+/screenshots*/
 *.zip
 
 # Logs and TypeScript cache
