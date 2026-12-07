@@ -65,13 +65,14 @@ cp .env.example .env.local
 #   DCOS_HUMAN_SIGNOFF_TOKEN=<distinct-human-only-secret>
 #   DCOS_WRITE_TOKEN=<distinct-operator-write-secret>
 #   DCOS_IDENTITY_SIGNING_SECRET=<hmac-sha256-agent-token-secret>
-# Optional multi-process / instance controls:
+# Optional multi-process / multi-instance controls:
 #   DCOS_IDENTITY_REVOCATIONS_PATH=.data/identity-revocations.json
+#   DCOS_MULTI_INSTANCE=true
 #   DCOS_BRIDGE_INSTANCE_ID=local-bridge-prod-01
 npm start
 ```
 
-> **Strict Identity by Default**: In `NODE_ENV=production` and on the official `dcos-mcp-server` stdio entrypoint, verified HMAC-SHA256 agent tokens are **required by default**. If `DCOS_IDENTITY_SIGNING_SECRET` is unset, Bridge calls fail closed with `IDENTITY_CONFIG_MISSING` rather than falling back to self-reported `role`/`actorId`. (`npm run demo` runs inside isolated `.demo-data/` and works out of the box.)
+> **Non-Downgradeable Strict Identity in Production**: In `NODE_ENV=production` and on the official `dcos-mcp-server` stdio entrypoint, verified HMAC-SHA256 agent tokens are **required by default**. Production mode unconditionally rejects `DCOS_REQUIRE_VERIFIED_IDENTITY=false`, `DCOS_ALLOW_INSECURE_LEGACY_IDENTITY=true`, or `DCOS_DEMO_MODE` bypasses (`IDENTITY_CONFIG_INVALID`), and missing `DCOS_IDENTITY_SIGNING_SECRET` fails closed with `IDENTITY_CONFIG_MISSING`. Single-instance setups without `DCOS_BRIDGE_INSTANCE_ID` do not enforce cross-instance isolation; set `DCOS_MULTI_INSTANCE=true` + `DCOS_BRIDGE_INSTANCE_ID` for multi-instance deployments. (`npm run demo` runs in non-production inside isolated `.demo-data/`.)
 
 *(On Windows, set `HOSTNAME=127.0.0.1` if needed for local loopback binding.)*
 
@@ -87,7 +88,7 @@ npm start
 
 ## Verification & Conformance / 安全一致性核验
 
-Run the standalone L2 adversarial governance conformance suite (9 invariants: forged self-review, expired/revoked tokens, CAS drift, Hold replay/`patchedArgs` escalation, Bridge-level governance self-protection, human sign-off isolation, strict fail-closed missing-secret check, cross-process shared instance/token revocation, and least-privilege capability scoping) in one command:
+Run the standalone L2 adversarial governance conformance suite (12 invariants: forged self-review, expired/revoked tokens, CAS drift, Hold replay/`patchedArgs` escalation, Bridge-level governance self-protection, human sign-off isolation, production non-downgrade & missing-secret fail-closed, multi-instance & cross-process revocation, revocation-store fault fail-closed, and least-privilege capability scoping) in one command:
 
 ```bash
 npm run test:conformance

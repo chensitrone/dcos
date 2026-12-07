@@ -25,6 +25,15 @@ export function createBridgeHoldsGetHandler(config: DcosBridgeConfig = {}) {
         pendingCount: holds.filter((h) => h.status === "pending_human").length,
       })
     } catch (error) {
+      if (error instanceof DcosBridgeError) {
+        const status =
+          error.code === "IDENTITY_CONFIG_INVALID" ||
+          error.code === "IDENTITY_CONFIG_MISSING" ||
+          error.code === "REVOCATION_STORE_UNAVAILABLE"
+            ? 503
+            : 400
+        return NextResponse.json({ ok: false, code: error.code, error: error.message }, { status })
+      }
       const message = error instanceof Error ? error.message : "读取 Hold 队列失败"
       return NextResponse.json({ ok: false, error: message }, { status: 500 })
     }
@@ -90,7 +99,9 @@ export function createBridgeHoldsPostHandler(config: DcosBridgeConfig = {}) {
     } catch (error) {
       if (error instanceof DcosBridgeError) {
         const status =
-          error.code === "IDENTITY_CONFIG_MISSING"
+          error.code === "IDENTITY_CONFIG_INVALID" ||
+          error.code === "IDENTITY_CONFIG_MISSING" ||
+          error.code === "REVOCATION_STORE_UNAVAILABLE"
             ? 503
             : error.code === "HOLD_NOT_FOUND" || error.code === "TASK_NOT_FOUND"
               ? 404

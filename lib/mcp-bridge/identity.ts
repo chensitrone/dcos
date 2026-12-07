@@ -212,24 +212,56 @@ export function resolveRevocationsPath(options?: RevocationPathOptions): string 
   return path.join(repoRoot, ".data", "identity-revocations.json")
 }
 
-async function readRevocationFileUnlocked(filePath: string): Promise<RevokedIdentityRecord> {
-  try {
-    const raw = await fs.readFile(filePath, "utf8")
-    const parsed = JSON.parse(raw) as Partial<RevokedIdentityRecord>
-    return {
-      revokedTokens: Array.isArray(parsed.revokedTokens)
-        ? parsed.revokedTokens.filter((x): x is string => typeof x === "string")
-        : [],
-      revokedActors: Array.isArray(parsed.revokedActors)
-        ? parsed.revokedActors.filter((x): x is string => typeof x === "string")
-        : [],
-      revokedInstances: Array.isArray(parsed.revokedInstances)
-        ? parsed.revokedInstances.filter((x): x is string => typeof x === "string")
-        : [],
-      updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : new Date().toISOString(),
+export class RevocationStoreError extends Error {
+  readonly code = "REVOCATION_STORE_UNAVAILABLE" as const
+
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options)
+    this.name = "RevocationStoreError"
+  }
+}
+
+async function assertValidRevocationParentPath(filePath: string): Promise<void> {
+  let current = path.dirname(path.resolve(filePath))
+  for (let depth = 0; depth < 32; depth++) {
+    try {
+      const stat = await fs.stat(current)
+      if (!stat.isDirectory()) {
+        throw new RevocationStoreError(
+          `吊销存储父路径非法（非目录）：${current}；Fail-Closed 拒绝放行。`,
+        )
+      }
+      return
+    } catch (error) {
+      if (error instanceof RevocationStoreError) throw error
+      const code = errorCode(error)
+      if (code === "ENOENT") {
+        const parent = path.dirname(current)
+        if (parent === current) return
+        current = parent
+        continue
+      }
+      throw new RevocationStoreError(
+        `吊销存储目录不可访问（${code ?? "UNKNOWN"}）：${current}；Fail-Closed 拒绝放行。`,
+        { cause: error },
+      )
     }
+  }
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string")
+}
+
+async function readRevocationFileUnlocked(filePath: string): Promise<RevokedIdentityRecord> {
+  const resolved = path.resolve(filePath)
+  let raw: string
+  try {
+    raw = await fs.readFile(resolved, "utf8")
   } catch (error) {
-    if (errorCode(error) === "ENOENT") {
+    const code = errorCode(error)
+    if (code === "ENOENT") {
+      await assertValidRevocationParentPath(resolved)
       return {
         revokedTokens: [],
         revokedActors: [],
@@ -237,7 +269,58 @@ async function readRevocationFileUnlocked(filePath: string): Promise<RevokedIden
         updatedAt: new Date().toISOString(),
       }
     }
-    throw error
+    throw new RevocationStoreError(
+      `读取吊销存储失败（${code ?? "IO_ERROR"}）：${resolved}；Fail-Closed 拒绝放行。`,
+      { cause: error },
+    )
+  }
+
+  if (!raw.trim()) {
+    throw new RevocationStoreError(
+      `吊销存储文件为空或已损坏：${resolved}；Fail-Closed 拒绝放行。`,
+    )
+  }
+
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch (cause) {
+    throw new RevocationStoreError(
+      `吊销存储 JSON 解析失败（文件损坏）：${resolved}；Fail-Closed 拒绝放行。`,
+      { cause },
+    )
+  }
+
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new RevocationStoreError(
+      `吊销存储顶层结构非法（必须为 JSON 对象）：${resolved}；Fail-Closed 拒绝放行。`,
+    )
+  }
+
+  const record = parsed as Record<string, unknown>
+  const hasAnyList =
+    "revokedTokens" in record || "revokedActors" in record || "revokedInstances" in record
+  if (!hasAnyList) {
+    throw new RevocationStoreError(
+      `吊销存储缺少必需吊销列表字段：${resolved}；Fail-Closed 拒绝放行。`,
+    )
+  }
+
+  if (
+    ("revokedTokens" in record && !isStringArray(record.revokedTokens)) ||
+    ("revokedActors" in record && !isStringArray(record.revokedActors)) ||
+    ("revokedInstances" in record && !isStringArray(record.revokedInstances))
+  ) {
+    throw new RevocationStoreError(
+      `吊销存储列表字段类型损坏（必须为字符串数组）：${resolved}；Fail-Closed 拒绝放行。`,
+    )
+  }
+
+  return {
+    revokedTokens: (record.revokedTokens as string[] | undefined) ?? [],
+    revokedActors: (record.revokedActors as string[] | undefined) ?? [],
+    revokedInstances: (record.revokedInstances as string[] | undefined) ?? [],
+    updatedAt: typeof record.updatedAt === "string" ? record.updatedAt : new Date().toISOString(),
   }
 }
 
@@ -369,26 +452,29 @@ export async function isAgentIdentityRevoked(
   claims: { tokenId?: string; actorId: string; instanceId?: string },
   options?: RevocationPathOptions,
 ): Promise<{ revoked: boolean; by?: "tokenId" | "actorId" | "instanceId" }> {
-  const normalizedActor = claims.actorId.trim().toLowerCase()
-  if (claims.tokenId && inMemoryRevokedTokenIds.has(claims.tokenId)) {
-    return { revoked: true, by: "tokenId" }
-  }
-  if (inMemoryRevokedActorIds.has(normalizedActor)) {
-    return { revoked: true, by: "actorId" }
-  }
-  if (claims.instanceId && inMemoryRevokedInstanceIds.has(claims.instanceId)) {
-    return { revoked: true, by: "instanceId" }
-  }
-
+  // Always validate and read the shared persistent revocation store first so corrupt or
+  // inaccessible revocation storage fails closed consistently across all processes.
   const resolvedPath = resolveRevocationsPath(options)
   const record = await readRevocationFileUnlocked(resolvedPath)
-  if (claims.tokenId && record.revokedTokens.includes(claims.tokenId)) {
+
+  const normalizedActor = claims.actorId.trim().toLowerCase()
+  if (
+    claims.tokenId &&
+    (inMemoryRevokedTokenIds.has(claims.tokenId) || record.revokedTokens.includes(claims.tokenId))
+  ) {
     return { revoked: true, by: "tokenId" }
   }
-  if (record.revokedActors.some((actor) => actor.trim().toLowerCase() === normalizedActor)) {
+  if (
+    inMemoryRevokedActorIds.has(normalizedActor) ||
+    record.revokedActors.some((actor) => actor.trim().toLowerCase() === normalizedActor)
+  ) {
     return { revoked: true, by: "actorId" }
   }
-  if (claims.instanceId && record.revokedInstances.includes(claims.instanceId)) {
+  if (
+    claims.instanceId &&
+    (inMemoryRevokedInstanceIds.has(claims.instanceId) ||
+      record.revokedInstances.includes(claims.instanceId))
+  ) {
     return { revoked: true, by: "instanceId" }
   }
 
@@ -410,6 +496,7 @@ export type VerifyAgentIdentityResult =
       ok: false
       reasonCode:
         | "IDENTITY_CONFIG_MISSING"
+        | "REVOCATION_STORE_UNAVAILABLE"
         | "AUTH_DENIED"
         | "TOKEN_EXPIRED"
         | "TOKEN_REVOKED"
@@ -548,11 +635,23 @@ export async function verifyAgentIdentityToken(
     }
   }
 
-  const revStatus = await isAgentIdentityRevoked(claims, {
-    revocationsPath: options.revocationsPath,
-    boardPath: options.boardPath,
-    repoRoot: options.repoRoot,
-  })
+  let revStatus: { revoked: boolean; by?: "tokenId" | "actorId" | "instanceId" }
+  try {
+    revStatus = await isAgentIdentityRevoked(claims, {
+      revocationsPath: options.revocationsPath,
+      boardPath: options.boardPath,
+      repoRoot: options.repoRoot,
+    })
+  } catch (error) {
+    if (error instanceof RevocationStoreError) {
+      return {
+        ok: false,
+        reasonCode: "REVOCATION_STORE_UNAVAILABLE",
+        message: error.message,
+      }
+    }
+    throw error
+  }
   if (revStatus.revoked) {
     return {
       ok: false,

@@ -6,6 +6,7 @@ import {
   dcosListUnblockedTasks,
   dcosSubmitReview,
   dcosWriteMemoryInbox,
+  resolveBridgeConfig,
   type DcosBridgeConfig,
 } from "@/lib/mcp-bridge/bridge"
 import { REJECTION_REASON_OPTIONS } from "@/lib/review/rejection-taxonomy"
@@ -261,6 +262,8 @@ export function startStdioMcpServer(options?: {
     isOfficialBridgeEntrypoint: true,
     ...options?.config,
   }
+  // Fail-fast at server startup on illegal production downgrade flags or missing multi-instance ID.
+  resolveBridgeConfig(config)
 
   let buffer = ""
   let queue: Promise<void> = Promise.resolve()
