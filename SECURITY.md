@@ -8,7 +8,7 @@ whole value proposition is *containment*, we take boundary reports seriously.
 
 | Version | Supported |
 |---|---|
-| `v0.2.x` (L2) | ✅ |
+| `v0.2.1-alpha` (`v0.2.x` L2) | ✅ |
 | `v0.1.0-alpha` (L1) | ✅ |
 
 This is pre-1.0 software. Fixes land on `main`; there are no maintained backport branches yet.
@@ -28,6 +28,16 @@ sign-off credential whose value matches either general-purpose credential.
 The intent: a general write credential cannot approve its own work. If you can reach a
 `needs_human → done` transition, a bridge-hold release, or a `patchedArgs` modification
 without a distinct sign-off credential, that is a vulnerability.
+
+#### Dual-channel finalization boundary (`/api/court-board/finalize` vs `/api/collab/signoff`)
+
+DCOS intentionally maintains **two strictly separated, non-interchangeable** controlled
+finalization channels:
+
+| Channel / 结案通道 | Required Credential & Gate / 凭据与闸门 | Applicable State & Precondition / 适用状态与前置条件 | Forbidden Cross-Use / 严禁混用规则 |
+| :--- | :--- | :--- | :--- |
+| **`POST /api/court-board/finalize`**（独立审核结案 / Durable Review Finalization） | Operator credential (`DCOS_WRITE_TOKEN`) + session-level `DCOS_ALLOW_JSON_WRITE=true` | `review_pending → done` **only** when backed by an independent persisted `ReviewVerdictRecord` (`verdictId`) with `decision === "approve"`, matching `currentEvidenceDigest === verdict.evidenceDigest`, and matching `verdict.ticketId === taskId`. | Missing verdict (`REVIEW_VERDICT_REQUIRED`), mismatched digest (`EVIDENCE_DIGEST_MISMATCH`), or non-`approve` (`reject`/`needs_human` → `REVIEW_NOT_APPROVE`) are hard-rejected. Cannot bypass human sign-off on `needs_human` items. |
+| **`POST /api/collab/signoff`**（人类终审结案 / Isolated Human Sign-Off） | Dedicated `DCOS_HUMAN_SIGNOFF_TOKEN` (physically distinct from `DCOS_WRITE_TOKEN` & `DCOS_API_KEY`) | `needs_human → done` (or `return_in_progress`) after independent review `PASS` (`lastReview.verdict === "PASS"`). | Ordinary operator `DCOS_WRITE_TOKEN` and `DCOS_API_KEY` are always rejected with `403` (`HUMAN_SIGNOFF_FORBIDDEN` / `HUMAN_SIGNOFF_NOT_ISOLATED`), and public `POST /api/court-board` blocks `needs_human → done` (`400`). |
 
 ### 2. The bridge is the write boundary
 
@@ -116,7 +126,7 @@ the Vitest suite:
 | **Hold queue `patchedArgs` policy re-check** | `tests/dcos-mcp-bridge.test.ts` | Escalates high-risk/overwrite calls into Hold without touching disk; re-runs full `deny` boundaries on `patchedArgs` (e.g. blocks `../approved/` path traversal with `PATH_FORBIDDEN`) and enforces `expectedResourceHash` CAS on release. |
 | **`.demo-data/` sandbox isolation** (`npm run demo`) | `tests/demo-mode-isolation.test.ts` | Refuses to seed into production `data/`; runs end-to-end Hold `patchedArgs` CAS release and human sign-off in an isolated workspace while keeping `data/court_board.json` byte-for-byte untouched. |
 | **Operator cookie & forwarded-header hardening** | `tests/dcos-operator-auth.test.ts` | Enforces `Origin` header validation on cookie auth (ignoring spoofable `Sec-Fetch-Site`) and refuses forged `X-Forwarded-For` / `X-Forwarded-Host` localhost headers. |
-| **L2 adversarial governance conformance (12 invariants)** | `tests/conformance/governance-conformance.test.ts` | End-to-end adversarial suite across real MCP & HTTP entrypoints covering forged/unsigned/role-spoofed self-review, expired & revoked tokens, production non-downgrade (`IDENTITY_CONFIG_INVALID` / `IDENTITY_CONFIG_MISSING`), `DCOS_MULTI_INSTANCE` & `INSTANCE_MISMATCH`, fail-closed corrupt/inaccessible revocation store (`REVOCATION_STORE_UNAVAILABLE`) + multi-process concurrent revocations, least-privilege capability scoping, CAS drift conflict, Hold replay & `patchedArgs` escalation, Bridge-level governance write protection, and human sign-off impersonation. |
+| **L2 adversarial governance conformance (13 invariants)** | `tests/conformance/governance-conformance.test.ts` | End-to-end adversarial suite across real MCP & HTTP entrypoints covering forged/unsigned/role-spoofed self-review, expired & revoked tokens, production non-downgrade (`IDENTITY_CONFIG_INVALID` / `IDENTITY_CONFIG_MISSING`), `DCOS_MULTI_INSTANCE` & `INSTANCE_MISMATCH`, fail-closed corrupt/inaccessible revocation store (`REVOCATION_STORE_UNAVAILABLE`) + multi-process concurrent revocations, least-privilege capability scoping, `finalize`/`signoff` dual-channel cross-privilege rejection, CAS drift conflict, Hold replay & `patchedArgs` escalation, Bridge-level governance write protection, and human sign-off impersonation. |
 
 Run the standalone L2 adversarial conformance suite:
 
