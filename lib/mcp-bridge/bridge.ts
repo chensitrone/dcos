@@ -24,12 +24,15 @@ import {
   hasCapabilityForTool,
   isAgentIdentityRevoked,
   issueAgentIdentityToken,
+  resolveRevocationsPath,
+  revokeAgentInstance,
   revokeAgentToken,
   verifyAgentIdentityToken,
   type AgentCapability,
   type AgentTokenRevocationTarget,
   type BridgeToolCapabilityName,
   type IssueAgentIdentityTokenInput,
+  type RevocationPathOptions,
   type ScopedAgentIdentityClaims,
 } from "@/lib/mcp-bridge/identity"
 import {
@@ -53,19 +56,24 @@ export {
   issueAgentIdentityToken,
   matchProtectedGovernancePath,
   PROTECTED_GOVERNANCE_PATHS,
+  resolveRevocationsPath,
+  revokeAgentInstance,
   revokeAgentToken,
   verifyAgentIdentityToken,
   type AgentCapability,
   type AgentTokenRevocationTarget,
   type BridgeToolCapabilityName,
   type IssueAgentIdentityTokenInput,
+  type RevocationPathOptions,
   type ScopedAgentIdentityClaims,
 }
 
 export type DcosBridgeErrorCode =
+  | "IDENTITY_CONFIG_MISSING"
   | "AUTH_DENIED"
   | "TOKEN_EXPIRED"
   | "TOKEN_REVOKED"
+  | "INSTANCE_MISMATCH"
   | "CAPABILITY_FORBIDDEN"
   | "ROLE_FORBIDDEN"
   | "SELF_REVIEW_FORBIDDEN"
@@ -102,6 +110,9 @@ export interface DcosBridgeConfig {
   pinnedActorId?: string
   identitySigningSecret?: string
   requireVerifiedIdentity?: boolean
+  allowInsecureLegacyIdentity?: boolean
+  isOfficialBridgeEntrypoint?: boolean
+  expectedInstanceId?: string
   sessionIdentityToken?: string
   revocationsPath?: string
   now?: () => Date
@@ -118,8 +129,12 @@ export interface ResolvedBridgeConfig {
   pinnedActorId?: string
   identitySigningSecret?: string
   requireVerifiedIdentity: boolean
+  allowInsecureLegacyIdentity: boolean
+  isOfficialBridgeEntrypoint: boolean
+  isDemoWorkspace: boolean
+  expectedInstanceId?: string
   sessionIdentityToken?: string
-  revocationsPath?: string
+  revocationsPath: string
   now: () => Date
 }
 
@@ -127,6 +142,11 @@ function parseEnvBoolean(raw: string | undefined): boolean {
   if (!raw) return false
   const normalized = raw.trim().toLowerCase()
   return normalized === "true" || normalized === "1" || normalized === "yes"
+}
+
+function isDemoBoardPath(boardPath: string): boolean {
+  const segments = path.resolve(boardPath).split(path.sep)
+  return segments.some((seg) => seg.toLowerCase() === ".demo-data")
 }
 
 export function resolveBridgeConfig(config: DcosBridgeConfig = {}): ResolvedBridgeConfig {
@@ -145,12 +165,37 @@ export function resolveBridgeConfig(config: DcosBridgeConfig = {}): ResolvedBrid
   const pinnedActorId = (config.pinnedActorId ?? process.env.DCOS_BRIDGE_PINNED_ACTOR_ID)?.trim() || undefined
   const identitySigningSecret =
     (config.identitySigningSecret ?? process.env.DCOS_IDENTITY_SIGNING_SECRET)?.trim() || undefined
-  const requireVerifiedIdentity =
-    config.requireVerifiedIdentity ?? parseEnvBoolean(process.env.DCOS_REQUIRE_VERIFIED_IDENTITY)
+  const allowInsecureLegacyIdentity =
+    config.allowInsecureLegacyIdentity ?? parseEnvBoolean(process.env.DCOS_ALLOW_INSECURE_LEGACY_IDENTITY)
+  const isOfficialBridgeEntrypoint = Boolean(config.isOfficialBridgeEntrypoint)
+  const isDemoWorkspace = parseEnvBoolean(process.env.DCOS_DEMO_MODE) || isDemoBoardPath(boardPath)
+  const explicitRequireVerified =
+    config.requireVerifiedIdentity ??
+    (process.env.DCOS_REQUIRE_VERIFIED_IDENTITY !== undefined
+      ? parseEnvBoolean(process.env.DCOS_REQUIRE_VERIFIED_IDENTITY)
+      : undefined)
+
+  // L2.1 default strict enforcement:
+  // Enforced automatically in `NODE_ENV === "production"`, on the official MCP stdio entrypoint,
+  // and in non-test runtimes — unless running in isolated `.demo-data/` Demo mode or explicitly
+  // opted into `DCOS_ALLOW_INSECURE_LEGACY_IDENTITY=true`.
+  const defaultStrictByEnvironment =
+    !isDemoWorkspace &&
+    !allowInsecureLegacyIdentity &&
+    (process.env.NODE_ENV === "production" ||
+      isOfficialBridgeEntrypoint ||
+      process.env.NODE_ENV !== "test")
+
+  const requireVerifiedIdentity = explicitRequireVerified ?? defaultStrictByEnvironment
+  const expectedInstanceId =
+    (config.expectedInstanceId ?? process.env.DCOS_BRIDGE_INSTANCE_ID)?.trim() || undefined
   const sessionIdentityToken =
     (config.sessionIdentityToken ?? process.env.DCOS_AGENT_IDENTITY_TOKEN)?.trim() || undefined
-  const revocationsPath =
-    (config.revocationsPath ?? process.env.DCOS_IDENTITY_REVOCATIONS_PATH)?.trim() || undefined
+  const revocationsPath = resolveRevocationsPath({
+    revocationsPath: config.revocationsPath,
+    boardPath,
+    repoRoot,
+  })
   return {
     repoRoot,
     boardPath,
@@ -162,6 +207,10 @@ export function resolveBridgeConfig(config: DcosBridgeConfig = {}): ResolvedBrid
     pinnedActorId,
     identitySigningSecret,
     requireVerifiedIdentity,
+    allowInsecureLegacyIdentity,
+    isOfficialBridgeEntrypoint,
+    isDemoWorkspace,
+    expectedInstanceId,
     sessionIdentityToken,
     revocationsPath,
     now: config.now ?? (() => new Date()),
@@ -255,7 +304,7 @@ export function assertActorContext(
 }
 
 async function verifyBridgeActorContext(
-  input: { role?: unknown; actorId?: unknown; identityToken?: unknown },
+  input: { role?: unknown; actorId?: unknown; instanceId?: unknown; identityToken?: unknown },
   resolved: ResolvedBridgeConfig,
   requiredTool: BridgeToolCapabilityName,
   internal?: InternalExecutionContext,
@@ -275,10 +324,15 @@ async function verifyBridgeActorContext(
     }
     const revCheck = await isAgentIdentityRevoked(
       {
-        tokenId: internal.humanApprovedHold.verifiedIdentity?.tokenId ?? "",
+        tokenId: internal.humanApprovedHold.verifiedIdentity?.tokenId,
         actorId: actor.actorId,
+        instanceId: internal.humanApprovedHold.verifiedIdentity?.instanceId,
       },
-      { revocationsPath: resolved.revocationsPath },
+      {
+        revocationsPath: resolved.revocationsPath,
+        boardPath: resolved.boardPath,
+        repoRoot: resolved.repoRoot,
+      },
     )
     if (revCheck.revoked) {
       throw new DcosBridgeError(
@@ -303,13 +357,29 @@ async function verifyBridgeActorContext(
     return actor
   }
 
+  if (!resolved.identitySigningSecret) {
+    throw new DcosBridgeError(
+      "IDENTITY_CONFIG_MISSING",
+      "严格身份校验已默认启用，但缺少签名密钥 DCOS_IDENTITY_SIGNING_SECRET；禁止回退到自报 role/actorId，拒绝执行操作。",
+    )
+  }
+
+  const claimedInstanceId =
+    typeof input.instanceId === "string" && input.instanceId.trim() !== ""
+      ? assertCleanString(input.instanceId, "instanceId", 120, "AUTH_DENIED")
+      : undefined
+
   const verified = await verifyAgentIdentityToken(suppliedToken, {
-    signingSecret: resolved.identitySigningSecret ?? "",
+    signingSecret: resolved.identitySigningSecret,
     expectedActorId: actor.actorId,
     expectedRole: actor.role,
+    expectedInstanceId: resolved.expectedInstanceId,
+    claimedInstanceId,
     requiredTool,
     now: resolved.now,
     revocationsPath: resolved.revocationsPath,
+    boardPath: resolved.boardPath,
+    repoRoot: resolved.repoRoot,
   })
 
   if (!verified.ok) {
@@ -481,6 +551,7 @@ export async function writeBoardItemsAtomic(
 export interface ListUnblockedTasksInput {
   role?: unknown
   actorId?: unknown
+  instanceId?: unknown
   identityToken?: unknown
   projectId?: unknown
 }
@@ -540,6 +611,7 @@ export async function dcosListUnblockedTasks(
 export interface ClaimTaskInput {
   role?: unknown
   actorId?: unknown
+  instanceId?: unknown
   identityToken?: unknown
   taskId?: unknown
   expectedResourceHash?: unknown
@@ -677,6 +749,7 @@ export async function dcosClaimTask(
 export interface WriteMemoryInboxInput {
   role?: unknown
   actorId?: unknown
+  instanceId?: unknown
   identityToken?: unknown
   fileName?: unknown
   targetPath?: unknown
@@ -931,6 +1004,7 @@ export async function dcosWriteMemoryInbox(
 export interface SubmitReviewInput {
   role?: unknown
   actorId?: unknown
+  instanceId?: unknown
   identityToken?: unknown
   reviewerId?: unknown
   taskId?: unknown
@@ -1334,7 +1408,14 @@ export async function resolveBridgeHold(
   }
 
   if (input.patchedArgs) {
-    const immutableHoldFields = ["role", "actorId", "reviewerId", "identityToken", "expectedResourceHash"]
+    const immutableHoldFields = [
+      "role",
+      "actorId",
+      "instanceId",
+      "reviewerId",
+      "identityToken",
+      "expectedResourceHash",
+    ]
     const violatedFields = immutableHoldFields.filter((key) => key in input.patchedArgs!)
     if (violatedFields.length > 0) {
       throw new DcosBridgeError(

@@ -8,7 +8,8 @@ whole value proposition is *containment*, we take boundary reports seriously.
 
 | Version | Supported |
 |---|---|
-| `v0.1.0-alpha` | ✅ |
+| `v0.2.x` (L2) | ✅ |
+| `v0.1.0-alpha` (L1) | ✅ |
 
 This is pre-1.0 software. Fixes land on `main`; there are no maintained backport branches yet.
 
@@ -62,6 +63,37 @@ The server binds loopback, and forwarded-header handling is validated per hop ra
 by trusting `X-Forwarded-For` on its own. If you can make a request appear local when it
 is not — including via forged forwarding headers — that is in scope.
 
+### 6. Scoped agent identity & Bridge-level governance write protection (L2)
+
+- **Strict verified identity by default**: In `NODE_ENV=production` and on the official MCP
+  stdio server entrypoint (`scripts/dcos-mcp-server.ts`), `dcos-bridge` requires HMAC-SHA256
+  signed `dcos_id_v1` tokens (`DCOS_IDENTITY_SIGNING_SECRET`) by default. Missing signing
+  secrets fail closed with `IDENTITY_CONFIG_MISSING` — never silently falling back to
+  self-reported `role`/`actorId`.
+- **Instance binding & cross-process revocation**: Setting `DCOS_BRIDGE_INSTANCE_ID` binds
+  accepted tokens to a specific `claims.instanceId` (`INSTANCE_MISMATCH` on mismatch).
+  `revokeAgentToken()` and `revokeAgentInstance()` persist to a `withFileLock()`-protected
+  shared file (`DCOS_IDENTITY_REVOCATIONS_PATH`, or `.data/identity-revocations.json` by
+  default) so independent OS processes observe revocations immediately. Newly issued tokens
+  follow least privilege and disallow wildcard `*` capabilities by default.
+- **Bridge-level governance write protection（Bridge 写入通道级自保护）**: `dcos-bridge`
+  hard-denies (`GOVERNANCE_SELF_PROTECTION`) ordinary agents (`executor`, `reviewer`, `ops`,
+  `strategist`) attempting to modify, overwrite, or redirect Bridge writes onto protected
+  governance assets (`lib/mcp-bridge/**`, `SECURITY.md`, `.github/workflows/**`,
+  `data/rules.json`, `data/principles.json`, `.data/identity-revocations.json`, `.env*`).
+  **Honest scope**: This protection governs mutations routed *through DCOS Bridge & HTTP
+  endpoints*; it is **not** an OS-kernel filesystem sandbox against unconstrained host shell
+  access (see matrix below and L4 in [`ROADMAP.md`](./ROADMAP.md)).
+
+## Governance Coverage Matrix / 治理入口覆盖矩阵
+
+| Entrypoint / 入口通道 | Governance Status / 受控状态 | Enforced Controls / 实际生效的边界与限制 |
+| :--- | :--- | :--- |
+| **`dcos-mcp-bridge` (`scripts/dcos-mcp-server.ts` / `lib/mcp-bridge/`)** | ✅ **Governed (已受控)** | Default strict HMAC-SHA256 identity (`IDENTITY_CONFIG_MISSING` fail-closed), `DCOS_BRIDGE_INSTANCE_ID` (`INSTANCE_MISMATCH`), shared file-backed token/actor/instance revocation, per-tool capability check, `withFileLock()` + SHA-256 `expectedResourceHash` CAS, Hold escalation, and **Bridge-level governance write protection** (`GOVERNANCE_SELF_PROTECTION`). |
+| **`/api/collab/signoff`, `/api/collab/bridge-holds`, `/api/human-intent-local-mvp/[runId]/decision`** | ✅ **Governed (已受控)** | Requires isolated `DCOS_HUMAN_SIGNOFF_TOKEN` (refuses `DCOS_WRITE_TOKEN` / `DCOS_API_KEY` and refuses non-isolated reuse); re-evaluates all hard-deny, revocation, immutable-actor, and CAS checks on Hold release. |
+| **`/api/court-board`, `/api/court-board/comment`, `/api/fanbox`, mutating Next.js routes** | ✅ **Governed (已受控)** | Explicit server auth (`DCOS_WRITE_TOKEN` / `DCOS_API_KEY`), `Origin` validation on cookies, `DCOS_ALLOW_JSON_WRITE` dry-run default, and state-machine completion gate (`needs_human` / `review_pending → done` blocked on public routes). |
+| **Raw host shell (`bash`, `powershell`, `rm`, `echo > ...`) & host IDE native file-write tools** | ⚠️ **Ungoverned in L2 (未受控宿主直写)** | **Not intercepted by `dcos-bridge`.** An agent granted unrestricted local shell or direct host filesystem write permissions by its host IDE/CLI can modify files on disk directly without calling DCOS. *Mitigation today*: run untrusted agents inside read-only/path-scoped OS sandboxes (e.g. `codex exec --sandbox read-only`) and route state mutations through `dcos-bridge`; OS/container capability containment is planned in **L4**. |
+
 ## Core security invariant test index / 核心安全不变量测试索引
 
 External reviewers can verify each claimed governance and isolation boundary directly against
@@ -74,7 +106,7 @@ the Vitest suite:
 | **Hold queue `patchedArgs` policy re-check** | `tests/dcos-mcp-bridge.test.ts` | Escalates high-risk/overwrite calls into Hold without touching disk; re-runs full `deny` boundaries on `patchedArgs` (e.g. blocks `../approved/` path traversal with `PATH_FORBIDDEN`) and enforces `expectedResourceHash` CAS on release. |
 | **`.demo-data/` sandbox isolation** (`npm run demo`) | `tests/demo-mode-isolation.test.ts` | Refuses to seed into production `data/`; runs end-to-end Hold `patchedArgs` CAS release and human sign-off in an isolated workspace while keeping `data/court_board.json` byte-for-byte untouched. |
 | **Operator cookie & forwarded-header hardening** | `tests/dcos-operator-auth.test.ts` | Enforces `Origin` header validation on cookie auth (ignoring spoofable `Sec-Fetch-Site`) and refuses forged `X-Forwarded-For` / `X-Forwarded-Host` localhost headers. |
-| **L2 adversarial governance conformance (6 invariants)** | `tests/conformance/governance-conformance.test.ts` | End-to-end adversarial suite covering HMAC-SHA256 scoped agent identity (forged/unsigned/role-spoofed self-review, expired & revoked tokens), CAS drift conflict, Hold replay & `patchedArgs` escalation, Governance Self-Protection (`lib/mcp-bridge/**`, `SECURITY.md`, `.github/workflows/**`, `data/rules.json`, `data/principles.json`), and human sign-off impersonation. |
+| **L2 adversarial governance conformance (9 invariants)** | `tests/conformance/governance-conformance.test.ts` | End-to-end adversarial suite covering HMAC-SHA256 scoped agent identity (forged/unsigned/role-spoofed self-review, expired & revoked tokens), strict fail-closed missing-secret check (`IDENTITY_CONFIG_MISSING`), cross-process shared `tokenId`/`instanceId` revocation & `INSTANCE_MISMATCH`, least-privilege capability scoping (no default `*`), CAS drift conflict, Hold replay & `patchedArgs` escalation, Bridge-level governance write protection, and human sign-off impersonation. |
 
 Run the standalone L2 adversarial conformance suite:
 
@@ -129,11 +161,16 @@ Please give us a reasonable window to ship a fix before public disclosure.
 ## Running DCOS safely
 
 - Keep the server on `127.0.0.1`; do not expose it to a network.
-- Set `DCOS_HUMAN_SIGNOFF_TOKEN`, `DCOS_WRITE_TOKEN` and `DCOS_API_KEY` to three **distinct**
-  random values. Generate them; don't reuse an existing password.
+- Set `DCOS_HUMAN_SIGNOFF_TOKEN`, `DCOS_WRITE_TOKEN`, `DCOS_API_KEY`, and
+  `DCOS_IDENTITY_SIGNING_SECRET` to **distinct** random values. Generate them; don't reuse
+  an existing password.
+- Set `DCOS_BRIDGE_INSTANCE_ID` when running dedicated bridge instances, and keep
+  `DCOS_ALLOW_INSECURE_LEGACY_IDENTITY=false` in production.
 - Leave `DCOS_ALLOW_JSON_WRITE` unset/false unless you intend a write endpoint to persist.
-- Treat `.env.local`, `.data/` and live `data/*.json` as runtime state — they must not be
-  committed or shared.
+- Treat `.env.local`, `.data/` (including `.data/identity-revocations.json`), and live
+  `data/*.json` as runtime state — they must not be committed or shared.
+- Run untrusted execution/review agents in read-only or path-restricted host sandboxes so
+  mutations must traverse `dcos-bridge` rather than raw shell commands.
 
 ## 中文摘要
 
@@ -147,6 +184,7 @@ DCOS 是本地优先的控制平面，默认只绑 `127.0.0.1`。本项目承诺
    不静默覆盖；跨进程用 `wx` 原子锁。
 4. 默认 dry-run，只有显式开启 `DCOS_ALLOW_JSON_WRITE=true` 才落盘。
 5. 服务只绑回环，转发头逐跳校验，不单凭 `X-Forwarded-For` 判定本机。
+6. 生产环境与正式 MCP Bridge 入口默认强制校验 HMAC-SHA256 作用域身份令牌（缺失密钥报 `IDENTITY_CONFIG_MISSING` 禁回退），支持实例强绑定（`DCOS_BRIDGE_INSTANCE_ID`）与跨进程共享持久化吊销（`DCOS_IDENTITY_REVOCATIONS_PATH`）；当前自保护边界诚实界定为 **Bridge 写入通道级自保护（Bridge-level governance write protection）**，针对宿主直接执行未受限本地 Shell/直写磁盘的场景请结合只读沙箱（详见上文「治理入口覆盖矩阵」）。
 
 上述核心不变量（CAS 漂移冲突拦截、`DCOS_HUMAN_SIGNOFF_TOKEN` 凭据物理隔离、Hold 改参重检与 `.demo-data/` 演示数据隔离）均可直接通过上文「核心安全不变量测试索引」中的单测文件一键运行核验。
 

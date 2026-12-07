@@ -22,10 +22,10 @@ Local-first concurrency, drift prevention, and physical human sign-off isolation
 
 Moving from cooperative self-reported `role`/`actorId` strings to cryptographically scoped agent credentials, self-defending governance rules, and executable adversarial conformance:
 
-### Phase 1 (In Progress / `v0.2.0`)
-- [x] **Scoped Agent Identity Model (`lib/mcp-bridge/identity.ts`)**: HMAC-SHA256 signed agent tokens carrying `tokenId`, `actorId`, `role`, `instanceId`, `capabilities[]`, `issuedAt`, and `expiresAt`, with expiration checks, `revokeAgentToken(tokenId / actorId)` revocation enforcement, and strict verified-identity mode (`DCOS_IDENTITY_SIGNING_SECRET` / `DCOS_REQUIRE_VERIFIED_IDENTITY=true`).
-- [x] **Governance Self-Protection**: Hard-deny ordinary agents (`executor`, `reviewer`, `ops`, `strategist`) from modifying, overwriting, or downgrading protected governance assets (`lib/mcp-bridge/**`, `SECURITY.md`, `.github/workflows/**`, `data/rules.json`, `data/principles.json`, etc.).
-- [x] **Agent Governance Conformance Suite (`npm run test:conformance`)**: 6 standalone adversarial conformance tests proving interception of forged self-review, expired/revoked tokens, stale CAS overwrites, Hold replay/`patchedArgs` escalation, governance self-downgrade, and human sign-off impersonation.
+### Phase 1 (`v0.2.0` — Completed)
+- [x] **Scoped Agent Identity Model (`lib/mcp-bridge/identity.ts`)**: HMAC-SHA256 signed agent tokens carrying `tokenId`, `actorId`, `role`, `instanceId`, `capabilities[]`, `issuedAt`, and `expiresAt`, enforced **by default** in production and official MCP Bridge entrypoints (`IDENTITY_CONFIG_MISSING` fail-closed with zero silent fallback), `DCOS_BRIDGE_INSTANCE_ID` instance binding (`INSTANCE_MISMATCH`), shared cross-process persistent revocation (`revokeAgentToken` / `revokeAgentInstance`), and least-privilege capability issuance (no default `*`).
+- [x] **Bridge-Level Governance Write Protection & Coverage Matrix**: Hard-deny ordinary agents (`executor`, `reviewer`, `ops`, `strategist`) from modifying, overwriting, or redirecting Bridge writes onto protected governance assets (`lib/mcp-bridge/**`, `SECURITY.md`, `.github/workflows/**`, `data/rules.json`, `data/principles.json`, `.data/identity-revocations.json`, etc.), documented alongside an explicit Governance Coverage Matrix in `SECURITY.md`.
+- [x] **Agent Governance Conformance Suite (`npm run test:conformance`)**: 9 standalone adversarial conformance tests (including cross-process OS child-process revocation propagation) proving interception of forged self-review, expired/revoked tokens & instances, missing-secret strict mode, least-privilege violations, stale CAS overwrites, Hold replay/`patchedArgs` escalation, governance self-downgrade, and human sign-off impersonation.
 
 ### Phase 2 (Next in `v0.2.x`)
 - [ ] Declarative policy ruleset compiler & structured policy decision trace logs

@@ -90,24 +90,27 @@ export function createBridgeHoldsPostHandler(config: DcosBridgeConfig = {}) {
     } catch (error) {
       if (error instanceof DcosBridgeError) {
         const status =
-          error.code === "HOLD_NOT_FOUND" || error.code === "TASK_NOT_FOUND"
-            ? 404
-            : error.code === "RESOURCE_DRIFT_CONFLICT" ||
-                error.code === "HOLD_ALREADY_RESOLVED" ||
-                error.code === "STATE_CONFLICT" ||
-                error.code === "TASK_NOT_CLAIMABLE"
-              ? 409
-              : error.code === "AUTH_DENIED" ||
-                  error.code === "TOKEN_EXPIRED" ||
-                  error.code === "TOKEN_REVOKED" ||
-                  error.code === "CAPABILITY_FORBIDDEN" ||
-                  error.code === "ROLE_FORBIDDEN" ||
-                  error.code === "SELF_REVIEW_FORBIDDEN" ||
-                  error.code === "PATH_FORBIDDEN" ||
-                  error.code === "GOVERNANCE_SELF_PROTECTION" ||
-                  error.code === "HUMAN_APPROVAL_REQUIRED"
-                ? 403
-                : 400
+          error.code === "IDENTITY_CONFIG_MISSING"
+            ? 503
+            : error.code === "HOLD_NOT_FOUND" || error.code === "TASK_NOT_FOUND"
+              ? 404
+              : error.code === "RESOURCE_DRIFT_CONFLICT" ||
+                  error.code === "HOLD_ALREADY_RESOLVED" ||
+                  error.code === "STATE_CONFLICT" ||
+                  error.code === "TASK_NOT_CLAIMABLE"
+                ? 409
+                : error.code === "AUTH_DENIED" ||
+                    error.code === "TOKEN_EXPIRED" ||
+                    error.code === "TOKEN_REVOKED" ||
+                    error.code === "INSTANCE_MISMATCH" ||
+                    error.code === "CAPABILITY_FORBIDDEN" ||
+                    error.code === "ROLE_FORBIDDEN" ||
+                    error.code === "SELF_REVIEW_FORBIDDEN" ||
+                    error.code === "PATH_FORBIDDEN" ||
+                    error.code === "GOVERNANCE_SELF_PROTECTION" ||
+                    error.code === "HUMAN_APPROVAL_REQUIRED"
+                  ? 403
+                  : 400
         return NextResponse.json({ ok: false, code: error.code, error: error.message }, { status })
       }
       const message = error instanceof Error ? error.message : "处理 Hold 队列失败"

@@ -48,6 +48,7 @@ export const MCP_TOOLS = [
       properties: {
         role: { type: "string", description: "调用方角色（如 executor/gongbu/yushitai/reviewer/chancellor）" },
         actorId: { type: "string", description: "调用方唯一标识" },
+        instanceId: { type: "string", description: "可选运行实例 ID（配置 DCOS_BRIDGE_INSTANCE_ID 时强校验）" },
         identityToken: { type: "string", description: "可选 HMAC-SHA256 作用域身份令牌（严格身份模式下必填）" },
         projectId: { type: "string", description: "可选项目过滤 ID" },
       },
@@ -64,6 +65,7 @@ export const MCP_TOOLS = [
       properties: {
         role: { type: "string", description: "必须为执行角色（executor / gongbu / works / 工部）" },
         actorId: { type: "string", description: "执行者唯一 ID，将写入 claimedBy" },
+        instanceId: { type: "string", description: "可选运行实例 ID（配置 DCOS_BRIDGE_INSTANCE_ID 时强校验）" },
         identityToken: { type: "string", description: "可选 HMAC-SHA256 作用域身份令牌（严格身份模式下必填）" },
         taskId: { type: "string", description: "要领取的工单 ID" },
         expectedResourceHash: { type: "string", description: "可选写入前工单 SHA-256 哈希，用于防止多 Agent 并发覆盖" },
@@ -81,6 +83,7 @@ export const MCP_TOOLS = [
       properties: {
         role: { type: "string", description: "调用方角色" },
         actorId: { type: "string", description: "调用方唯一标识" },
+        instanceId: { type: "string", description: "可选运行实例 ID（配置 DCOS_BRIDGE_INSTANCE_ID 时强校验）" },
         identityToken: { type: "string", description: "可选 HMAC-SHA256 作用域身份令牌（严格身份模式下必填）" },
         fileName: { type: "string", description: "单层 .md 文件名（如 2026-12-04-mcp-bridge.md），禁止包含路径分隔符或 .." },
         targetPath: { type: "string", description: "保留校验字段：传入越界路径将触发 Fail-Closed 拒绝" },
@@ -104,6 +107,7 @@ export const MCP_TOOLS = [
       properties: {
         role: { type: "string", description: "必须为审查角色（yushitai / reviewer / censorate / 御史台）" },
         actorId: { type: "string", description: "审查者唯一标识（不得等于任务 claimedBy）" },
+        instanceId: { type: "string", description: "可选运行实例 ID（配置 DCOS_BRIDGE_INSTANCE_ID 时强校验）" },
         identityToken: { type: "string", description: "可选 HMAC-SHA256 作用域身份令牌（严格身份模式下必填）" },
         reviewerId: { type: "string", description: "可选审查者 ID，若提供必须与 actorId 一致" },
         taskId: { type: "string", description: "被审查的工单 ID" },
@@ -253,7 +257,10 @@ export function startStdioMcpServer(options?: {
 }): void {
   const input = options?.input ?? process.stdin
   const output = options?.output ?? process.stdout
-  const config = options?.config ?? {}
+  const config: DcosBridgeConfig = {
+    isOfficialBridgeEntrypoint: true,
+    ...options?.config,
+  }
 
   let buffer = ""
   let queue: Promise<void> = Promise.resolve()
