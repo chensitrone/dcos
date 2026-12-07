@@ -587,6 +587,7 @@ export const PROTECTED_GOVERNANCE_PATHS = [
   "data/principles.json",
   "data/officials.json",
   "tests/conformance/**",
+  ".data/identity-revocations.json",
   ".env",
   ".env.*",
 ] as const
@@ -643,6 +644,12 @@ function matchesRepoRelativeGovernancePattern(
     return "tests/conformance/**"
   }
   const baseName = normalizedLowerRelPath.split("/").at(-1) ?? ""
+  if (
+    normalizedLowerRelPath === ".data/identity-revocations.json" ||
+    baseName === "identity-revocations.json"
+  ) {
+    return ".data/identity-revocations.json"
+  }
   if (normalizedLowerRelPath === ".env" || baseName === ".env") {
     return ".env"
   }

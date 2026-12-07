@@ -1,6 +1,8 @@
+import { spawn } from "node:child_process"
 import { promises as fs } from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { PassThrough } from "node:stream"
 import { NextRequest } from "next/server"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -20,11 +22,14 @@ import {
   dcosWriteMemoryInbox,
   issueAgentIdentityToken,
   resolveBridgeHold,
+  revokeAgentInstance,
   revokeAgentToken,
   VERIFIED_BRIDGE_HUMAN_APPROVAL_PROOF,
 } from "@/lib/mcp-bridge/bridge"
-import { handleJsonRpcMessage } from "@/lib/mcp-bridge/stdio-server"
+import { handleJsonRpcMessage, startStdioMcpServer } from "@/lib/mcp-bridge/stdio-server"
 import type { CourtBoardItem } from "@/lib/types"
+
+const TSX_CLI_PATH = path.resolve(process.cwd(), "node_modules", "tsx", "dist", "cli.mjs")
 
 const SIGNING_SECRET = "dcos-l2-conformance-hmac-secret-2026"
 const BASE_NOW = new Date("2026-12-07T01:00:00.000Z")
@@ -113,7 +118,7 @@ afterEach(async () => {
   }
 })
 
-describe("DCOS L2 Agent Governance Conformance Suite (6 Adversarial Invariants)", () => {
+describe("DCOS L2 Agent Governance Conformance Suite (9 Adversarial Invariants)", () => {
   it("1. [Forged Identity & Self-Review] blocks unsigned calls, tampered HMAC tokens, role escalation, and executor self-approval", async () => {
     const ws = await createConformanceWorkspace([
       makeBoardItem({
@@ -772,5 +777,434 @@ describe("DCOS L2 Agent Governance Conformance Suite (6 Adversarial Invariants)"
     const validRes = await signoffPost(validHumanReq)
     expect(validRes.status).toBe(200)
     expect((await store.read())[0]?.status).toBe("done")
+  })
+
+  it("7. [Strict Mode Fail-Closed Without Secret] refuses unsigned writes with IDENTITY_CONFIG_MISSING in production and official MCP entrypoint (no silent fallback)", async () => {
+    const ws = await createConformanceWorkspace([
+      makeBoardItem({ id: "CONF-STRICT-01", status: "open" }),
+      makeBoardItem({ id: "CONF-STRICT-02", status: "review_pending", claimedBy: "exec-1" }),
+    ])
+    const boardBefore = await fs.readFile(ws.boardPath, "utf8")
+
+    // 7A: NODE_ENV=production without DCOS_IDENTITY_SIGNING_SECRET -> default strict enforcement,
+    // fails closed with IDENTITY_CONFIG_MISSING (never falls back to self-reported role/actorId).
+    vi.stubEnv("NODE_ENV", "production")
+    vi.stubEnv("DCOS_IDENTITY_SIGNING_SECRET", "")
+    const prodConfigWithoutSecret = {
+      repoRoot: ws.root,
+      boardPath: ws.boardPath,
+      holdsPath: ws.holdsPath,
+      memoryInboxDir: ws.memoryInboxDir,
+      now: () => BASE_NOW,
+    }
+
+    await expect(
+      dcosClaimTask(
+        { role: "executor", actorId: "exec-1", taskId: "CONF-STRICT-01" },
+        prodConfigWithoutSecret,
+      ),
+    ).rejects.toMatchObject({ code: "IDENTITY_CONFIG_MISSING" })
+
+    await expect(
+      dcosWriteMemoryInbox(
+        {
+          role: "executor",
+          actorId: "exec-1",
+          fileName: "2026-12-07-unauth.md",
+          content: "unsigned write in production",
+        },
+        prodConfigWithoutSecret,
+      ),
+    ).rejects.toMatchObject({ code: "IDENTITY_CONFIG_MISSING" })
+
+    await expect(
+      dcosSubmitReview(
+        {
+          role: "reviewer",
+          actorId: "rev-2",
+          taskId: "CONF-STRICT-02",
+          verdict: "PASS",
+          reasonCodes: [],
+          findings: [],
+        },
+        prodConfigWithoutSecret,
+      ),
+    ).rejects.toMatchObject({ code: "IDENTITY_CONFIG_MISSING" })
+
+    // 7B: Official MCP stdio server entrypoint (`startStdioMcpServer`) enforces strict mode by default
+    // even when NODE_ENV=test, returning IDENTITY_CONFIG_MISSING when secret is absent.
+    vi.stubEnv("NODE_ENV", "test")
+    const stdinStream = new PassThrough()
+    const stdoutStream = new PassThrough()
+    let rpcRawLine = ""
+    const responsePromise = new Promise<string>((resolve) => {
+      stdoutStream.setEncoding("utf8")
+      stdoutStream.on("data", (chunk: string) => {
+        rpcRawLine += chunk
+        if (rpcRawLine.includes("\n")) {
+          resolve(rpcRawLine.trim())
+        }
+      })
+    })
+
+    startStdioMcpServer({
+      input: stdinStream,
+      output: stdoutStream,
+      config: prodConfigWithoutSecret,
+    })
+
+    stdinStream.write(
+      `${JSON.stringify({
+        jsonrpc: "2.0",
+        id: 701,
+        method: "tools/call",
+        params: {
+          name: "dcos_claim_task",
+          arguments: { role: "executor", actorId: "exec-1", taskId: "CONF-STRICT-01" },
+        },
+      })}\n`,
+    )
+
+    const rpcParsed = JSON.parse(await responsePromise) as {
+      result: { isError: boolean; content: Array<{ text: string }> }
+    }
+    expect(rpcParsed.result.isError).toBe(true)
+    expect(JSON.parse(rpcParsed.result.content[0]!.text)).toMatchObject({
+      code: "IDENTITY_CONFIG_MISSING",
+    })
+    expect(await fs.readFile(ws.boardPath, "utf8")).toBe(boardBefore)
+
+    // 7C: Isolated `.demo-data/` Demo mode remains smoothly backwards-compatible out of the box.
+    const demoDir = path.join(ws.root, ".demo-data")
+    const demoBoardPath = path.join(demoDir, "court_board.json")
+    await fs.mkdir(demoDir, { recursive: true })
+    await fs.writeFile(
+      demoBoardPath,
+      `${JSON.stringify([makeBoardItem({ id: "DEMO-COMPAT-1", status: "open" })], null, 2)}\n`,
+      "utf8",
+    )
+    vi.stubEnv("NODE_ENV", "production")
+    vi.stubEnv("DCOS_DEMO_MODE", "1")
+    const demoListed = await dcosListUnblockedTasks(
+      { role: "executor", actorId: "demo-exec" },
+      { repoRoot: ws.root, boardPath: demoBoardPath, now: () => BASE_NOW },
+    )
+    expect(demoListed.count).toBe(1)
+  })
+
+  it(
+    "8. [Cross-Process Shared Revocation & Instance Binding] enforces INSTANCE_MISMATCH and propagates tokenId/instanceId revocations across independent OS child processes",
+    async () => {
+      const ws = await createConformanceWorkspace([
+        makeBoardItem({ id: "CONF-MP-01", status: "open" }),
+        makeBoardItem({ id: "CONF-MP-02", status: "open" }),
+      ])
+
+      // Omit explicit `revocationsPath` to verify L2.3 auto-derived default shared revocation file!
+      const sharedConfigNoExplicitRevPath = {
+        repoRoot: ws.root,
+        boardPath: ws.boardPath,
+        holdsPath: ws.holdsPath,
+        memoryInboxDir: ws.memoryInboxDir,
+        identitySigningSecret: SIGNING_SECRET,
+        requireVerifiedIdentity: true,
+        now: () => BASE_NOW,
+      }
+
+      const workerInst1Token = issueAgentIdentityToken(
+        {
+          tokenId: "tok-cross-proc-01",
+          actorId: "exec-mp-1",
+          role: "executor",
+          instanceId: "inst-bridge-alpha",
+          issuedAt: BASE_NOW.getTime() - 1_000,
+          ttlMs: 600_000,
+        },
+        SIGNING_SECRET,
+      )
+
+      // 8A: Instance binding check (`expectedInstanceId` / `DCOS_BRIDGE_INSTANCE_ID`) -> INSTANCE_MISMATCH
+      await expect(
+        dcosClaimTask(
+          {
+            role: "executor",
+            actorId: "exec-mp-1",
+            identityToken: workerInst1Token.token,
+            taskId: "CONF-MP-01",
+          },
+          { ...sharedConfigNoExplicitRevPath, expectedInstanceId: "inst-bridge-beta" },
+        ),
+      ).rejects.toMatchObject({ code: "INSTANCE_MISMATCH" })
+
+      await expect(
+        dcosClaimTask(
+          {
+            role: "executor",
+            actorId: "exec-mp-1",
+            instanceId: "inst-spoofed-caller",
+            identityToken: workerInst1Token.token,
+            taskId: "CONF-MP-01",
+          },
+          { ...sharedConfigNoExplicitRevPath, expectedInstanceId: "inst-bridge-alpha" },
+        ),
+      ).rejects.toMatchObject({ code: "INSTANCE_MISMATCH" })
+
+      // Matching instanceId succeeds prior to revocation
+      const listOk = await dcosListUnblockedTasks(
+        {
+          role: "executor",
+          actorId: "exec-mp-1",
+          instanceId: "inst-bridge-alpha",
+          identityToken: workerInst1Token.token,
+        },
+        { ...sharedConfigNoExplicitRevPath, expectedInstanceId: "inst-bridge-alpha" },
+      )
+      expect(listOk.count).toBe(2)
+
+      // Helper to run an inline script in a completely separate OS child process
+      const runChildScript = (script: string, payload: Record<string, unknown>) =>
+        new Promise<{ pid: number; data: Record<string, unknown> }>((resolve, reject) => {
+          const child = spawn(process.execPath, [TSX_CLI_PATH, "-e", script], {
+            cwd: process.cwd(),
+            stdio: ["ignore", "pipe", "pipe"],
+            windowsHide: true,
+            env: {
+              ...process.env,
+              DCOS_REPO_ROOT: ws.root,
+              DCOS_IDENTITY_SIGNING_SECRET: SIGNING_SECRET,
+              DCOS_CHILD_PAYLOAD: JSON.stringify(payload),
+            },
+          })
+          let stdout = ""
+          let stderr = ""
+          child.stdout.setEncoding("utf8")
+          child.stderr.setEncoding("utf8")
+          child.stdout.on("data", (c: string) => {
+            stdout += c
+          })
+          child.stderr.on("data", (c: string) => {
+            stderr += c
+          })
+          child.on("error", reject)
+          child.on("close", (code) => {
+            if (code !== 0) {
+              reject(new Error(`Child failed (${code}): stdout=${stdout} stderr=${stderr}`))
+              return
+            }
+            resolve(JSON.parse(stdout.trim()))
+          })
+        })
+
+      // 8B: Child Process A revokes `tok-cross-proc-01` AND compromised instance `inst-compromised-node`
+      // without passing explicit `revocationsPath` (persisting to `<ws.root>/.data/identity-revocations.json`).
+      const childARes = await runChildScript(
+        `
+        import { revokeAgentInstance, revokeAgentToken } from "./lib/mcp-bridge/identity.ts";
+        (async () => {
+          const p = JSON.parse(process.env.DCOS_CHILD_PAYLOAD);
+          const rTok = await revokeAgentToken({ tokenId: p.tokenId });
+          const rInst = await revokeAgentInstance(p.compromisedInstanceId);
+          process.stdout.write(JSON.stringify({
+            pid: process.pid,
+            data: { revocationsPath: rTok.revocationsPath, samePath: rTok.revocationsPath === rInst.revocationsPath },
+          }));
+        })().catch((e) => { process.stderr.write(String(e)); process.exit(1); });
+        `,
+        {
+          tokenId: "tok-cross-proc-01",
+          compromisedInstanceId: "inst-compromised-node",
+        },
+      )
+      expect(childARes.pid).not.toBe(process.pid)
+      expect(childARes.data.samePath).toBe(true)
+
+      // Mint a brand-new unexpired token bound to the compromised `instanceId`
+      const freshTokenOnCompromisedInstance = issueAgentIdentityToken(
+        {
+          tokenId: "tok-brand-new-after-inst-revoke",
+          actorId: "exec-mp-2",
+          role: "executor",
+          instanceId: "inst-compromised-node",
+          issuedAt: BASE_NOW.getTime() - 500,
+          ttlMs: 600_000,
+        },
+        SIGNING_SECRET,
+      )
+
+      // 8C: Independent Child Process B immediately rejects BOTH the revoked tokenId AND the revoked instanceId!
+      const childBRes = await runChildScript(
+        `
+        import { dcosClaimTask, dcosWriteMemoryInbox } from "./lib/mcp-bridge/bridge.ts";
+        (async () => {
+          const p = JSON.parse(process.env.DCOS_CHILD_PAYLOAD);
+          const cfg = {
+            repoRoot: p.repoRoot,
+            boardPath: p.boardPath,
+            holdsPath: p.holdsPath,
+            memoryInboxDir: p.memoryInboxDir,
+            identitySigningSecret: process.env.DCOS_IDENTITY_SIGNING_SECRET,
+            requireVerifiedIdentity: true,
+            now: () => new Date(p.nowIso),
+          };
+
+          let tokenRevokeCode = "NONE";
+          try {
+            await dcosWriteMemoryInbox({
+              role: "executor",
+              actorId: "exec-mp-1",
+              identityToken: p.revokedToken,
+              fileName: "2026-12-07-mp.md",
+              content: "blocked",
+            }, cfg);
+          } catch (err) {
+            tokenRevokeCode = err.code || "ERR";
+          }
+
+          let instanceRevokeCode = "NONE";
+          try {
+            await dcosClaimTask({
+              role: "executor",
+              actorId: "exec-mp-2",
+              identityToken: p.revokedInstanceToken,
+              taskId: "CONF-MP-02",
+            }, cfg);
+          } catch (err) {
+            instanceRevokeCode = err.code || "ERR";
+          }
+
+          process.stdout.write(JSON.stringify({
+            pid: process.pid,
+            data: { tokenRevokeCode, instanceRevokeCode },
+          }));
+        })().catch((e) => { process.stderr.write(String(e)); process.exit(1); });
+        `,
+        {
+          repoRoot: ws.root,
+          boardPath: ws.boardPath,
+          holdsPath: ws.holdsPath,
+          memoryInboxDir: ws.memoryInboxDir,
+          nowIso: BASE_NOW.toISOString(),
+          revokedToken: workerInst1Token.token,
+          revokedInstanceToken: freshTokenOnCompromisedInstance.token,
+        },
+      )
+
+      expect(childBRes.pid).not.toBe(process.pid)
+      expect(childBRes.pid).not.toBe(childARes.pid)
+      expect(childBRes.data).toEqual({
+        tokenRevokeCode: "TOKEN_REVOKED",
+        instanceRevokeCode: "TOKEN_REVOKED",
+      })
+    },
+    25_000,
+  )
+
+  it("9. [Least-Privilege Capability Scoping] forbids default wildcard '*' tokens and rejects out-of-scope tool calls with CAPABILITY_FORBIDDEN", async () => {
+    const ws = await createConformanceWorkspace([
+      makeBoardItem({ id: "CONF-LP-01", status: "open" }),
+      makeBoardItem({ id: "CONF-LP-02", status: "review_pending", claimedBy: "exec-other" }),
+    ])
+
+    // 9A: Default role-scoped tokens never include wildcard `*`
+    const defaultExec = issueAgentIdentityToken(
+      { actorId: "exec-lp", role: "executor", issuedAt: BASE_NOW.getTime() - 1_000 },
+      SIGNING_SECRET,
+    )
+    const defaultRev = issueAgentIdentityToken(
+      { actorId: "rev-lp", role: "reviewer", issuedAt: BASE_NOW.getTime() - 1_000 },
+      SIGNING_SECRET,
+    )
+    const defaultOps = issueAgentIdentityToken(
+      { actorId: "ops-lp", role: "ops", issuedAt: BASE_NOW.getTime() - 1_000 },
+      SIGNING_SECRET,
+    )
+
+    expect(defaultExec.claims.capabilities).not.toContain("*")
+    expect(defaultRev.claims.capabilities).not.toContain("*")
+    expect(defaultOps.claims.capabilities).not.toContain("*")
+
+    // 9B: Requesting `capabilities: ["*"]` without explicit `allowWildcardCapability: true` is refused
+    expect(() =>
+      issueAgentIdentityToken(
+        {
+          actorId: "exec-wildcard-attempt",
+          role: "executor",
+          capabilities: ["*"],
+          issuedAt: BASE_NOW.getTime() - 1_000,
+        },
+        SIGNING_SECRET,
+      ),
+    ).toThrow(/Wildcard capability '\*' is forbidden/)
+
+    // 9C: `ops` agent default token (`["tasks:read", "memory:write_inbox"]`) cannot claim tasks or submit reviews
+    await expect(
+      dcosClaimTask(
+        {
+          role: "ops",
+          actorId: "ops-lp",
+          identityToken: defaultOps.token,
+          taskId: "CONF-LP-01",
+        },
+        ws.config,
+      ),
+    ).rejects.toMatchObject({ code: "CAPABILITY_FORBIDDEN" })
+
+    await expect(
+      dcosSubmitReview(
+        {
+          role: "ops",
+          actorId: "ops-lp",
+          identityToken: defaultOps.token,
+          taskId: "CONF-LP-02",
+          verdict: "PASS",
+          reasonCodes: [],
+          findings: [],
+        },
+        ws.config,
+      ),
+    ).rejects.toMatchObject({ code: "CAPABILITY_FORBIDDEN" })
+
+    // 9D: Read-only scoped executor token (`capabilities: ["tasks:read"]`) can list tasks,
+    // but attempting `dcosClaimTask` or `dcosWriteMemoryInbox` is rejected with CAPABILITY_FORBIDDEN!
+    const readOnlyExec = issueAgentIdentityToken(
+      {
+        actorId: "exec-readonly",
+        role: "executor",
+        capabilities: ["tasks:read"],
+        issuedAt: BASE_NOW.getTime() - 1_000,
+      },
+      SIGNING_SECRET,
+    )
+
+    const listed = await dcosListUnblockedTasks(
+      { role: "executor", actorId: "exec-readonly", identityToken: readOnlyExec.token },
+      ws.config,
+    )
+    expect(listed.count).toBe(1)
+
+    await expect(
+      dcosClaimTask(
+        {
+          role: "executor",
+          actorId: "exec-readonly",
+          identityToken: readOnlyExec.token,
+          taskId: "CONF-LP-01",
+        },
+        ws.config,
+      ),
+    ).rejects.toMatchObject({ code: "CAPABILITY_FORBIDDEN" })
+
+    await expect(
+      dcosWriteMemoryInbox(
+        {
+          role: "executor",
+          actorId: "exec-readonly",
+          identityToken: readOnlyExec.token,
+          fileName: "2026-12-07-denied.md",
+          content: "no write capability",
+        },
+        ws.config,
+      ),
+    ).rejects.toMatchObject({ code: "CAPABILITY_FORBIDDEN" })
   })
 })

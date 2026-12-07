@@ -1,5 +1,5 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto"
-import { promises as fs } from "node:fs"
+import { promises as fs, rmSync } from "node:fs"
 import path from "node:path"
 
 import { withFileLock } from "@/lib/mcp-bridge/governance"
@@ -36,6 +36,11 @@ export interface IssueAgentIdentityTokenInput {
   role: string
   instanceId?: string
   capabilities?: readonly string[]
+  /**
+   * Least-privilege guard: wildcard `"*"` capability is forbidden by default and only
+   * permitted when controlled administrative tooling explicitly sets `allowWildcardCapability: true`.
+   */
+  allowWildcardCapability?: boolean
   issuedAt?: number | Date
   expiresAt?: number | Date
   ttlMs?: number
@@ -44,13 +49,21 @@ export interface IssueAgentIdentityTokenInput {
 export interface AgentTokenRevocationTarget {
   tokenId?: string
   actorId?: string
+  instanceId?: string
   reason?: string
 }
 
 export interface RevokedIdentityRecord {
   revokedTokens: string[]
   revokedActors: string[]
+  revokedInstances: string[]
   updatedAt: string
+}
+
+export interface RevocationPathOptions {
+  revocationsPath?: string
+  boardPath?: string
+  repoRoot?: string
 }
 
 const DEFAULT_TOKEN_TTL_MS = 60 * 60 * 1000 // 1 hour
@@ -67,9 +80,11 @@ export const TOOL_CAPABILITY_EQUIVALENTS: Record<BridgeToolCapabilityName, reado
   dcos_submit_review: ["reviews:submit", "dcos_submit_review"],
 }
 
-// Process-local revocation sets (work immediately without filesystem setup, and combine with optional persistent revocation file).
+// Process-local fast-path sets combined with a shared persistent revocation file on disk.
 const inMemoryRevokedTokenIds = new Set<string>()
 const inMemoryRevokedActorIds = new Set<string>()
+const inMemoryRevokedInstanceIds = new Set<string>()
+const touchedRevocationFiles = new Set<string>()
 
 function errorCode(error: unknown): string | undefined {
   return typeof error === "object" && error !== null && "code" in error
@@ -138,6 +153,11 @@ export function issueAgentIdentityToken(
   const capabilities = [
     ...new Set(rawCaps.map((cap, idx) => assertNonEmptyClean(cap, `capabilities[${idx}]`, 80))),
   ]
+  if (capabilities.includes("*") && input.allowWildcardCapability !== true) {
+    throw new Error(
+      "Wildcard capability '*' is forbidden by default under least-privilege policy; pass allowWildcardCapability: true only in controlled administrative scripts.",
+    )
+  }
 
   const issuedAt = toEpochMs(input.issuedAt, Date.now())
   const ttlMs = input.ttlMs ?? DEFAULT_TOKEN_TTL_MS
@@ -165,6 +185,33 @@ export function issueAgentIdentityToken(
   }
 }
 
+/**
+ * Resolves the shared cross-process persistent revocation file path.
+ * Priority:
+ * 1. Explicit `options.revocationsPath`
+ * 2. `process.env.DCOS_IDENTITY_REVOCATIONS_PATH`
+ * 3. Alongside `boardPath` when `boardPath` is in an isolated workspace/demo/temp directory
+ * 4. `<repoRoot>/.data/identity-revocations.json` (gitignored runtime state directory)
+ */
+export function resolveRevocationsPath(options?: RevocationPathOptions): string {
+  if (options?.revocationsPath?.trim()) {
+    return path.resolve(options.revocationsPath.trim())
+  }
+  if (process.env.DCOS_IDENTITY_REVOCATIONS_PATH?.trim()) {
+    return path.resolve(process.env.DCOS_IDENTITY_REVOCATIONS_PATH.trim())
+  }
+  const repoRoot = path.resolve(options?.repoRoot ?? process.env.DCOS_REPO_ROOT ?? process.cwd())
+  const rawBoardPath = options?.boardPath?.trim() || process.env.DCOS_BOARD_PATH?.trim()
+  if (rawBoardPath) {
+    const resolvedBoardDir = path.dirname(path.resolve(rawBoardPath))
+    const trackedRepoDataDir = path.resolve(repoRoot, "data")
+    if (resolvedBoardDir !== trackedRepoDataDir) {
+      return path.join(resolvedBoardDir, "identity-revocations.json")
+    }
+  }
+  return path.join(repoRoot, ".data", "identity-revocations.json")
+}
+
 async function readRevocationFileUnlocked(filePath: string): Promise<RevokedIdentityRecord> {
   try {
     const raw = await fs.readFile(filePath, "utf8")
@@ -176,26 +223,74 @@ async function readRevocationFileUnlocked(filePath: string): Promise<RevokedIden
       revokedActors: Array.isArray(parsed.revokedActors)
         ? parsed.revokedActors.filter((x): x is string => typeof x === "string")
         : [],
+      revokedInstances: Array.isArray(parsed.revokedInstances)
+        ? parsed.revokedInstances.filter((x): x is string => typeof x === "string")
+        : [],
       updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : new Date().toISOString(),
     }
   } catch (error) {
     if (errorCode(error) === "ENOENT") {
-      return { revokedTokens: [], revokedActors: [], updatedAt: new Date().toISOString() }
+      return {
+        revokedTokens: [],
+        revokedActors: [],
+        revokedInstances: [],
+        updatedAt: new Date().toISOString(),
+      }
     }
     throw error
   }
 }
 
+async function persistRevocationDelta(
+  resolvedPath: string,
+  delta: { tokenId?: string; actorId?: string; instanceId?: string },
+): Promise<void> {
+  touchedRevocationFiles.add(resolvedPath)
+  await withFileLock(resolvedPath, async () => {
+    const current = await readRevocationFileUnlocked(resolvedPath)
+    const tokens = new Set(current.revokedTokens)
+    const actors = new Set(current.revokedActors.map((a) => a.toLowerCase()))
+    const instances = new Set(current.revokedInstances)
+    if (delta.tokenId) tokens.add(delta.tokenId)
+    if (delta.actorId) actors.add(delta.actorId)
+    if (delta.instanceId) instances.add(delta.instanceId)
+    const next: RevokedIdentityRecord = {
+      revokedTokens: [...tokens],
+      revokedActors: [...actors],
+      revokedInstances: [...instances],
+      updatedAt: new Date().toISOString(),
+    }
+    await fs.mkdir(path.dirname(resolvedPath), { recursive: true })
+    const tmp = path.join(
+      path.dirname(resolvedPath),
+      `.${path.basename(resolvedPath)}.${randomUUID()}.tmp`,
+    )
+    try {
+      await fs.writeFile(tmp, `${JSON.stringify(next, null, 2)}\n`, { encoding: "utf8", flag: "wx" })
+      await fs.rename(tmp, resolvedPath)
+    } finally {
+      await fs.unlink(tmp).catch(() => undefined)
+    }
+  })
+}
+
 /**
- * Revokes an agent credential immediately by `tokenId`, `actorId`, or raw identifier string.
- * Updates both the in-memory revocation table and (when `revocationsPath` is supplied) an atomic lock-protected file.
+ * Revokes an agent credential immediately by `tokenId`, `actorId`, `instanceId`, or raw identifier string.
+ * Always writes to the shared lock-protected persistent revocation file so multi-process MCP/HTTP workers
+ * observe revocations immediately.
  */
 export async function revokeAgentToken(
   target: string | AgentTokenRevocationTarget,
-  options?: { revocationsPath?: string },
-): Promise<{ revokedTokenId?: string; revokedActorId?: string }> {
+  options?: RevocationPathOptions,
+): Promise<{
+  revokedTokenId?: string
+  revokedActorId?: string
+  revokedInstanceId?: string
+  revocationsPath: string
+}> {
   let revokedTokenId: string | undefined
   let revokedActorId: string | undefined
+  let revokedInstanceId: string | undefined
 
   if (typeof target === "string") {
     const cleaned = assertNonEmptyClean(target, "revocationTarget", 120)
@@ -212,65 +307,89 @@ export async function revokeAgentToken(
       revokedActorId = assertNonEmptyClean(target.actorId, "actorId", 80).toLowerCase()
       inMemoryRevokedActorIds.add(revokedActorId)
     }
-    if (!revokedTokenId && !revokedActorId) {
-      throw new Error("revokeAgentToken requires at least a non-empty tokenId or actorId.")
+    if (target.instanceId !== undefined && target.instanceId.trim() !== "") {
+      revokedInstanceId = assertNonEmptyClean(target.instanceId, "instanceId", 120)
+      inMemoryRevokedInstanceIds.add(revokedInstanceId)
+    }
+    if (!revokedTokenId && !revokedActorId && !revokedInstanceId) {
+      throw new Error(
+        "revokeAgentToken requires at least a non-empty tokenId, actorId, or instanceId.",
+      )
     }
   } else {
     throw new Error("Invalid revocation target.")
   }
 
-  if (options?.revocationsPath) {
-    const resolvedPath = path.resolve(options.revocationsPath)
-    await withFileLock(resolvedPath, async () => {
-      const current = await readRevocationFileUnlocked(resolvedPath)
-      const tokens = new Set(current.revokedTokens)
-      const actors = new Set(current.revokedActors.map((a) => a.toLowerCase()))
-      if (revokedTokenId) tokens.add(revokedTokenId)
-      if (revokedActorId) actors.add(revokedActorId)
-      const next: RevokedIdentityRecord = {
-        revokedTokens: [...tokens],
-        revokedActors: [...actors],
-        updatedAt: new Date().toISOString(),
-      }
-      await fs.mkdir(path.dirname(resolvedPath), { recursive: true })
-      const tmp = path.join(path.dirname(resolvedPath), `.${path.basename(resolvedPath)}.${randomUUID()}.tmp`)
-      try {
-        await fs.writeFile(tmp, `${JSON.stringify(next, null, 2)}\n`, { encoding: "utf8", flag: "wx" })
-        await fs.rename(tmp, resolvedPath)
-      } finally {
-        await fs.unlink(tmp).catch(() => undefined)
-      }
-    })
-  }
+  const resolvedPath = resolveRevocationsPath(options)
+  await persistRevocationDelta(resolvedPath, {
+    tokenId: revokedTokenId,
+    actorId: revokedActorId,
+    instanceId: revokedInstanceId,
+  })
 
-  return { revokedTokenId, revokedActorId }
+  return { revokedTokenId, revokedActorId, revokedInstanceId, revocationsPath: resolvedPath }
 }
 
-export function clearRevokedAgentTokens(): void {
+/**
+ * Revokes an entire agent runtime instance (`instanceId`) across all processes via the shared revocation store.
+ */
+export async function revokeAgentInstance(
+  instanceId: string,
+  options?: RevocationPathOptions,
+): Promise<{ revokedInstanceId: string; revocationsPath: string }> {
+  const cleanedInstanceId = assertNonEmptyClean(instanceId, "instanceId", 120)
+  inMemoryRevokedInstanceIds.add(cleanedInstanceId)
+  const resolvedPath = resolveRevocationsPath(options)
+  await persistRevocationDelta(resolvedPath, { instanceId: cleanedInstanceId })
+  return { revokedInstanceId: cleanedInstanceId, revocationsPath: resolvedPath }
+}
+
+export function clearRevokedAgentTokens(options?: RevocationPathOptions): void {
   inMemoryRevokedTokenIds.clear()
   inMemoryRevokedActorIds.clear()
+  inMemoryRevokedInstanceIds.clear()
+  for (const file of touchedRevocationFiles) {
+    try {
+      rmSync(file, { force: true })
+    } catch {
+      // Ignore cleanup errors on already-removed temp directories.
+    }
+  }
+  touchedRevocationFiles.clear()
+  if (options?.revocationsPath) {
+    try {
+      rmSync(path.resolve(options.revocationsPath), { force: true })
+    } catch {
+      // Ignore
+    }
+  }
 }
 
 export async function isAgentIdentityRevoked(
-  claims: Pick<ScopedAgentIdentityClaims, "tokenId" | "actorId">,
-  options?: { revocationsPath?: string },
-): Promise<{ revoked: boolean; by?: "tokenId" | "actorId" }> {
+  claims: { tokenId?: string; actorId: string; instanceId?: string },
+  options?: RevocationPathOptions,
+): Promise<{ revoked: boolean; by?: "tokenId" | "actorId" | "instanceId" }> {
   const normalizedActor = claims.actorId.trim().toLowerCase()
-  if (inMemoryRevokedTokenIds.has(claims.tokenId)) {
+  if (claims.tokenId && inMemoryRevokedTokenIds.has(claims.tokenId)) {
     return { revoked: true, by: "tokenId" }
   }
   if (inMemoryRevokedActorIds.has(normalizedActor)) {
     return { revoked: true, by: "actorId" }
   }
+  if (claims.instanceId && inMemoryRevokedInstanceIds.has(claims.instanceId)) {
+    return { revoked: true, by: "instanceId" }
+  }
 
-  if (options?.revocationsPath) {
-    const record = await readRevocationFileUnlocked(path.resolve(options.revocationsPath))
-    if (record.revokedTokens.includes(claims.tokenId)) {
-      return { revoked: true, by: "tokenId" }
-    }
-    if (record.revokedActors.some((actor) => actor.trim().toLowerCase() === normalizedActor)) {
-      return { revoked: true, by: "actorId" }
-    }
+  const resolvedPath = resolveRevocationsPath(options)
+  const record = await readRevocationFileUnlocked(resolvedPath)
+  if (claims.tokenId && record.revokedTokens.includes(claims.tokenId)) {
+    return { revoked: true, by: "tokenId" }
+  }
+  if (record.revokedActors.some((actor) => actor.trim().toLowerCase() === normalizedActor)) {
+    return { revoked: true, by: "actorId" }
+  }
+  if (claims.instanceId && record.revokedInstances.includes(claims.instanceId)) {
+    return { revoked: true, by: "instanceId" }
   }
 
   return { revoked: false }
@@ -289,7 +408,13 @@ export type VerifyAgentIdentityResult =
   | { ok: true; claims: ScopedAgentIdentityClaims }
   | {
       ok: false
-      reasonCode: "AUTH_DENIED" | "TOKEN_EXPIRED" | "TOKEN_REVOKED" | "CAPABILITY_FORBIDDEN"
+      reasonCode:
+        | "IDENTITY_CONFIG_MISSING"
+        | "AUTH_DENIED"
+        | "TOKEN_EXPIRED"
+        | "TOKEN_REVOKED"
+        | "INSTANCE_MISMATCH"
+        | "CAPABILITY_FORBIDDEN"
       message: string
     }
 
@@ -299,17 +424,22 @@ export async function verifyAgentIdentityToken(
     signingSecret: string
     expectedActorId?: string
     expectedRole?: string
+    expectedInstanceId?: string
+    claimedInstanceId?: string
     requiredTool?: BridgeToolCapabilityName
     now?: () => Date
     revocationsPath?: string
+    boardPath?: string
+    repoRoot?: string
   },
 ): Promise<VerifyAgentIdentityResult> {
   const secret = options.signingSecret?.trim()
   if (!secret) {
     return {
       ok: false,
-      reasonCode: "AUTH_DENIED",
-      message: "未配置有效身份签名密钥（DCOS_IDENTITY_SIGNING_SECRET），Fail-Closed 拒绝认证。",
+      reasonCode: "IDENTITY_CONFIG_MISSING",
+      message:
+        "严格身份校验已生效，但未配置签名密钥 DCOS_IDENTITY_SIGNING_SECRET；禁止静默回退到自报 role/actorId，拒绝执行请求。",
     }
   }
 
@@ -420,12 +550,38 @@ export async function verifyAgentIdentityToken(
 
   const revStatus = await isAgentIdentityRevoked(claims, {
     revocationsPath: options.revocationsPath,
+    boardPath: options.boardPath,
+    repoRoot: options.repoRoot,
   })
   if (revStatus.revoked) {
     return {
       ok: false,
       reasonCode: "TOKEN_REVOKED",
-      message: `身份令牌已被吊销（by=${revStatus.by}, tokenId=${claims.tokenId}, actorId=${claims.actorId}）。`,
+      message: `身份令牌已被吊销（by=${revStatus.by}, tokenId=${claims.tokenId}, actorId=${claims.actorId}, instanceId=${claims.instanceId}）。`,
+    }
+  }
+
+  if (
+    options.expectedInstanceId !== undefined &&
+    options.expectedInstanceId.trim() !== "" &&
+    claims.instanceId !== options.expectedInstanceId.trim()
+  ) {
+    return {
+      ok: false,
+      reasonCode: "INSTANCE_MISMATCH",
+      message: `令牌绑定实例「${claims.instanceId}」与当前受控实例「${options.expectedInstanceId.trim()}」（DCOS_BRIDGE_INSTANCE_ID）不匹配，拒绝跨实例凭据复用。`,
+    }
+  }
+
+  if (
+    options.claimedInstanceId !== undefined &&
+    options.claimedInstanceId.trim() !== "" &&
+    claims.instanceId !== options.claimedInstanceId.trim()
+  ) {
+    return {
+      ok: false,
+      reasonCode: "INSTANCE_MISMATCH",
+      message: `请求声明的 instanceId「${options.claimedInstanceId.trim()}」与签名令牌绑定实例「${claims.instanceId}」不一致。`,
     }
   }
 

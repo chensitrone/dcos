@@ -61,9 +61,17 @@ Open `http://127.0.0.1:3000` in your browser. All demo data is isolated in `.dem
 
 ```bash
 cp .env.example .env.local
-# Set your own isolated DCOS_HUMAN_SIGNOFF_TOKEN in .env.local
+# Configure isolated secrets in .env.local (never reuse values across tokens):
+#   DCOS_HUMAN_SIGNOFF_TOKEN=<distinct-human-only-secret>
+#   DCOS_WRITE_TOKEN=<distinct-operator-write-secret>
+#   DCOS_IDENTITY_SIGNING_SECRET=<hmac-sha256-agent-token-secret>
+# Optional multi-process / instance controls:
+#   DCOS_IDENTITY_REVOCATIONS_PATH=.data/identity-revocations.json
+#   DCOS_BRIDGE_INSTANCE_ID=local-bridge-prod-01
 npm start
 ```
+
+> **Strict Identity by Default**: In `NODE_ENV=production` and on the official `dcos-mcp-server` stdio entrypoint, verified HMAC-SHA256 agent tokens are **required by default**. If `DCOS_IDENTITY_SIGNING_SECRET` is unset, Bridge calls fail closed with `IDENTITY_CONFIG_MISSING` rather than falling back to self-reported `role`/`actorId`. (`npm run demo` runs inside isolated `.demo-data/` and works out of the box.)
 
 *(On Windows, set `HOSTNAME=127.0.0.1` if needed for local loopback binding.)*
 
@@ -79,7 +87,7 @@ npm start
 
 ## Verification & Conformance / 安全一致性核验
 
-Run the standalone L2 adversarial governance conformance suite (forged self-review, expired/revoked tokens, CAS drift, Hold replay/`patchedArgs` escalation, governance self-protection, and human sign-off isolation) in one command:
+Run the standalone L2 adversarial governance conformance suite (9 invariants: forged self-review, expired/revoked tokens, CAS drift, Hold replay/`patchedArgs` escalation, Bridge-level governance self-protection, human sign-off isolation, strict fail-closed missing-secret check, cross-process shared instance/token revocation, and least-privilege capability scoping) in one command:
 
 ```bash
 npm run test:conformance
