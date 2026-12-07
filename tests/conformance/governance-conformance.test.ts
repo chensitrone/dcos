@@ -118,7 +118,7 @@ afterEach(async () => {
   }
 })
 
-describe("DCOS L2 Agent Governance Conformance Suite (9 Adversarial Invariants)", () => {
+describe("DCOS L2 Agent Governance Conformance Suite (12 Adversarial Invariants)", () => {
   it("1. [Forged Identity & Self-Review] blocks unsigned calls, tampered HMAC tokens, role escalation, and executor self-approval", async () => {
     const ws = await createConformanceWorkspace([
       makeBoardItem({
@@ -874,7 +874,7 @@ describe("DCOS L2 Agent Governance Conformance Suite (9 Adversarial Invariants)"
     })
     expect(await fs.readFile(ws.boardPath, "utf8")).toBe(boardBefore)
 
-    // 7C: Isolated `.demo-data/` Demo mode remains smoothly backwards-compatible out of the box.
+    // 7C: Non-production isolated `.demo-data/` Demo mode remains smoothly backwards-compatible out of the box.
     const demoDir = path.join(ws.root, ".demo-data")
     const demoBoardPath = path.join(demoDir, "court_board.json")
     await fs.mkdir(demoDir, { recursive: true })
@@ -883,7 +883,7 @@ describe("DCOS L2 Agent Governance Conformance Suite (9 Adversarial Invariants)"
       `${JSON.stringify([makeBoardItem({ id: "DEMO-COMPAT-1", status: "open" })], null, 2)}\n`,
       "utf8",
     )
-    vi.stubEnv("NODE_ENV", "production")
+    vi.stubEnv("NODE_ENV", "development")
     vi.stubEnv("DCOS_DEMO_MODE", "1")
     const demoListed = await dcosListUnblockedTasks(
       { role: "executor", actorId: "demo-exec" },
@@ -1207,4 +1207,554 @@ describe("DCOS L2 Agent Governance Conformance Suite (9 Adversarial Invariants)"
       ),
     ).rejects.toMatchObject({ code: "CAPABILITY_FORBIDDEN" })
   })
+
+  it("10. [Production Non-Downgrade Closure] blocks all production config downgrade & Demo bypass combinations across MCP and HTTP with zero disk writes", async () => {
+    const openItem = makeBoardItem({ id: "CONF-PROD-01", status: "open" })
+    const ws = await createConformanceWorkspace([openItem])
+
+    // Seed a pending Hold item so HTTP `POST /api/collab/bridge-holds` can also be tested end-to-end.
+    const exec = issueAgentIdentityToken(
+      { actorId: "exec-prod-1", role: "executor", issuedAt: BASE_NOW.getTime() - 1_000 },
+      SIGNING_SECRET,
+    )
+    const heldSeed = await dcosClaimTask(
+      {
+        role: "executor",
+        actorId: "exec-prod-1",
+        identityToken: exec.token,
+        taskId: "CONF-PROD-01",
+      },
+      { ...ws.config, escalateTools: ["dcos_claim_task"] },
+    )
+    expect(heldSeed.decision).toBe("escalate")
+    const holdId = heldSeed.hold!.holdId
+
+    const boardBefore = await fs.readFile(ws.boardPath, "utf8")
+    const holdsBefore = await fs.readFile(ws.holdsPath, "utf8")
+
+    vi.stubEnv("DCOS_WRITE_TOKEN", "prod-operator-token")
+    vi.stubEnv("DCOS_API_KEY", "prod-api-key")
+    vi.stubEnv("DCOS_HUMAN_SIGNOFF_TOKEN", "prod-isolated-human-signoff-token")
+
+    const baseProdCfg = {
+      repoRoot: ws.root,
+      boardPath: ws.boardPath,
+      holdsPath: ws.holdsPath,
+      revocationsPath: ws.revocationsPath,
+      memoryInboxDir: ws.memoryInboxDir,
+      now: () => BASE_NOW,
+    }
+
+    const callMcpWrite = async (cfg: Record<string, unknown>) => {
+      const resp = await handleJsonRpcMessage(
+        {
+          jsonrpc: "2.0",
+          id: 1001,
+          method: "tools/call",
+          params: {
+            name: "dcos_write_memory_inbox",
+            arguments: {
+              role: "executor",
+              actorId: "exec-prod-1",
+              identityToken: exec.token,
+              fileName: "2026-12-07-prod-bypass.md",
+              content: "must never touch disk",
+            },
+          },
+        },
+        cfg,
+      )
+      const res = resp?.result as { isError: boolean; content: Array<{ text: string }> }
+      return {
+        isError: res.isError,
+        body: JSON.parse(res.content[0]!.text) as { code: string; error: string },
+      }
+    }
+
+    const callHttpHoldApprove = async (cfg: Record<string, unknown>) => {
+      const handler = createBridgeHoldsPostHandler(cfg)
+      const req = new NextRequest("http://localhost:3000/api/collab/bridge-holds", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-dcos-human-signoff-token": "prod-isolated-human-signoff-token",
+        },
+        body: JSON.stringify({ holdId, action: "approve" }),
+      })
+      const res = await handler(req)
+      return { status: res.status, body: (await res.json()) as { ok: boolean; code: string } }
+    }
+
+    // 10A: production + DCOS_REQUIRE_VERIFIED_IDENTITY=false -> IDENTITY_CONFIG_INVALID
+    vi.stubEnv("NODE_ENV", "production")
+    vi.stubEnv("DCOS_IDENTITY_SIGNING_SECRET", SIGNING_SECRET)
+    vi.stubEnv("DCOS_REQUIRE_VERIFIED_IDENTITY", "false")
+    vi.stubEnv("DCOS_ALLOW_INSECURE_LEGACY_IDENTITY", "false")
+    vi.stubEnv("DCOS_DEMO_MODE", "0")
+
+    expect(() =>
+      startStdioMcpServer({
+        input: new PassThrough(),
+        output: new PassThrough(),
+        config: baseProdCfg,
+      }),
+    ).toThrow(/生产环境/)
+    expect(await callMcpWrite(baseProdCfg)).toMatchObject({
+      isError: true,
+      body: { code: "IDENTITY_CONFIG_INVALID" },
+    })
+    expect(await callHttpHoldApprove(baseProdCfg)).toMatchObject({
+      status: 503,
+      body: { ok: false, code: "IDENTITY_CONFIG_INVALID" },
+    })
+
+    // 10B: production + DCOS_ALLOW_INSECURE_LEGACY_IDENTITY=true -> IDENTITY_CONFIG_INVALID
+    vi.stubEnv("DCOS_REQUIRE_VERIFIED_IDENTITY", "")
+    vi.stubEnv("DCOS_ALLOW_INSECURE_LEGACY_IDENTITY", "true")
+    expect(await callMcpWrite(baseProdCfg)).toMatchObject({
+      isError: true,
+      body: { code: "IDENTITY_CONFIG_INVALID" },
+    })
+    expect(await callHttpHoldApprove(baseProdCfg)).toMatchObject({
+      status: 503,
+      body: { ok: false, code: "IDENTITY_CONFIG_INVALID" },
+    })
+
+    // 10C: production + BOTH downgrade flags -> IDENTITY_CONFIG_INVALID
+    vi.stubEnv("DCOS_REQUIRE_VERIFIED_IDENTITY", "false")
+    vi.stubEnv("DCOS_ALLOW_INSECURE_LEGACY_IDENTITY", "true")
+    expect(await callMcpWrite(baseProdCfg)).toMatchObject({
+      isError: true,
+      body: { code: "IDENTITY_CONFIG_INVALID" },
+    })
+    expect(await callHttpHoldApprove(baseProdCfg)).toMatchObject({
+      status: 503,
+      body: { ok: false, code: "IDENTITY_CONFIG_INVALID" },
+    })
+
+    // 10D: production + Demo marker (`DCOS_DEMO_MODE=1` or `.demo-data` path) -> IDENTITY_CONFIG_INVALID
+    vi.stubEnv("DCOS_REQUIRE_VERIFIED_IDENTITY", "")
+    vi.stubEnv("DCOS_ALLOW_INSECURE_LEGACY_IDENTITY", "false")
+    vi.stubEnv("DCOS_DEMO_MODE", "1")
+    expect(await callMcpWrite(baseProdCfg)).toMatchObject({
+      isError: true,
+      body: { code: "IDENTITY_CONFIG_INVALID" },
+    })
+    expect(await callHttpHoldApprove(baseProdCfg)).toMatchObject({
+      status: 503,
+      body: { ok: false, code: "IDENTITY_CONFIG_INVALID" },
+    })
+
+    const demoDir = path.join(ws.root, ".demo-data")
+    const demoBoardPath = path.join(demoDir, "court_board.json")
+    const demoHoldsPath = path.join(demoDir, "bridge_holds.json")
+    const demoInboxDir = path.join(demoDir, "memory-inbox")
+    await fs.mkdir(demoInboxDir, { recursive: true })
+    await fs.writeFile(demoBoardPath, `${JSON.stringify([openItem], null, 2)}\n`, "utf8")
+    await fs.writeFile(demoHoldsPath, "[]\n", "utf8")
+
+    vi.stubEnv("DCOS_DEMO_MODE", "0")
+    expect(
+      await callMcpWrite({
+        repoRoot: ws.root,
+        boardPath: demoBoardPath,
+        holdsPath: demoHoldsPath,
+        memoryInboxDir: demoInboxDir,
+        now: () => BASE_NOW,
+      }),
+    ).toMatchObject({
+      isError: true,
+      body: { code: "IDENTITY_CONFIG_INVALID" },
+    })
+
+    // 10E: Official MCP & production HTTP missing DCOS_IDENTITY_SIGNING_SECRET -> IDENTITY_CONFIG_MISSING
+    vi.stubEnv("DCOS_IDENTITY_SIGNING_SECRET", "")
+    expect(await callMcpWrite(baseProdCfg)).toMatchObject({
+      isError: true,
+      body: { code: "IDENTITY_CONFIG_MISSING" },
+    })
+    expect(await callHttpHoldApprove(baseProdCfg)).toMatchObject({
+      status: 503,
+      body: { ok: false, code: "IDENTITY_CONFIG_MISSING" },
+    })
+
+    // 10F: Non-production `DCOS_DEMO_MODE=1` pointing at real `data/court_board.json` -> IDENTITY_CONFIG_INVALID
+    vi.stubEnv("NODE_ENV", "development")
+    vi.stubEnv("DCOS_DEMO_MODE", "1")
+    expect(await callMcpWrite(baseProdCfg)).toMatchObject({
+      isError: true,
+      body: { code: "IDENTITY_CONFIG_INVALID" },
+    })
+
+    // Verify ZERO disk mutations occurred on real workspace files across all 6 attack cases!
+    expect(await fs.readFile(ws.boardPath, "utf8")).toBe(boardBefore)
+    expect(await fs.readFile(ws.holdsPath, "utf8")).toBe(holdsBefore)
+    expect(await fs.readdir(ws.memoryInboxDir)).toEqual([])
+
+    // Positive control: Non-production isolated `.demo-data/` Demo mode works cleanly without touching real `data/`
+    const demoWriteResp = await handleJsonRpcMessage(
+      {
+        jsonrpc: "2.0",
+        id: 1002,
+        method: "tools/call",
+        params: {
+          name: "dcos_claim_task",
+          arguments: {
+            role: "executor",
+            actorId: "demo-worker",
+            taskId: "CONF-PROD-01",
+          },
+        },
+      },
+      {
+        repoRoot: ws.root,
+        boardPath: demoBoardPath,
+        holdsPath: demoHoldsPath,
+        memoryInboxDir: demoInboxDir,
+        now: () => BASE_NOW,
+      },
+    )
+    expect((demoWriteResp?.result as { isError: boolean }).isError).toBe(false)
+    expect(await fs.readFile(ws.boardPath, "utf8")).toBe(boardBefore)
+  })
+
+  it("11. [Multi-Instance Boundary Enforcement] requires DCOS_BRIDGE_INSTANCE_ID when DCOS_MULTI_INSTANCE=true and rejects cross-instance token reuse", async () => {
+    const ws = await createConformanceWorkspace([makeBoardItem({ id: "CONF-MI-01", status: "open" })])
+    const boardBefore = await fs.readFile(ws.boardPath, "utf8")
+
+    vi.stubEnv("NODE_ENV", "production")
+    vi.stubEnv("DCOS_IDENTITY_SIGNING_SECRET", SIGNING_SECRET)
+    vi.stubEnv("DCOS_MULTI_INSTANCE", "true")
+    vi.stubEnv("DCOS_BRIDGE_INSTANCE_ID", "")
+    vi.stubEnv("DCOS_WRITE_TOKEN", "mi-write-secret")
+    vi.stubEnv("DCOS_HUMAN_SIGNOFF_TOKEN", "mi-isolated-human-secret")
+
+    const instEastToken = issueAgentIdentityToken(
+      {
+        actorId: "exec-east",
+        role: "executor",
+        instanceId: "bridge-east-01",
+        issuedAt: BASE_NOW.getTime() - 1_000,
+      },
+      SIGNING_SECRET,
+    )
+
+    const baseCfg = {
+      repoRoot: ws.root,
+      boardPath: ws.boardPath,
+      holdsPath: ws.holdsPath,
+      revocationsPath: ws.revocationsPath,
+      memoryInboxDir: ws.memoryInboxDir,
+      now: () => BASE_NOW,
+    }
+
+    // 11A: Multi-instance mode without DCOS_BRIDGE_INSTANCE_ID refuses server startup, MCP writes, and HTTP Hold endpoints
+    expect(() =>
+      startStdioMcpServer({
+        input: new PassThrough(),
+        output: new PassThrough(),
+        config: baseCfg,
+      }),
+    ).toThrow(/DCOS_MULTI_INSTANCE/)
+
+    const mcpMissingInst = await handleJsonRpcMessage(
+      {
+        jsonrpc: "2.0",
+        id: 1101,
+        method: "tools/call",
+        params: {
+          name: "dcos_claim_task",
+          arguments: {
+            role: "executor",
+            actorId: "exec-east",
+            identityToken: instEastToken.token,
+            taskId: "CONF-MI-01",
+          },
+        },
+      },
+      baseCfg,
+    )
+    const mcpMissingRes = mcpMissingInst?.result as { isError: boolean; content: Array<{ text: string }> }
+    expect(mcpMissingRes.isError).toBe(true)
+    expect(JSON.parse(mcpMissingRes.content[0]!.text)).toMatchObject({
+      code: "IDENTITY_CONFIG_INVALID",
+    })
+
+    const holdsHandler = createBridgeHoldsPostHandler(baseCfg)
+    const httpMissingRes = await holdsHandler(
+      new NextRequest("http://localhost:3000/api/collab/bridge-holds", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-dcos-human-signoff-token": "mi-isolated-human-secret",
+        },
+        body: JSON.stringify({ holdId: "HOLD-NONEXISTENT", action: "approve" }),
+      }),
+    )
+    expect(httpMissingRes.status).toBe(503)
+    expect(await httpMissingRes.json()).toMatchObject({ code: "IDENTITY_CONFIG_INVALID" })
+    expect(await fs.readFile(ws.boardPath, "utf8")).toBe(boardBefore)
+
+    // 11B: Configure `DCOS_BRIDGE_INSTANCE_ID=bridge-west-02`; replay `bridge-east-01` token -> INSTANCE_MISMATCH
+    vi.stubEnv("DCOS_BRIDGE_INSTANCE_ID", "bridge-west-02")
+    const mcpCrossInst = await handleJsonRpcMessage(
+      {
+        jsonrpc: "2.0",
+        id: 1102,
+        method: "tools/call",
+        params: {
+          name: "dcos_claim_task",
+          arguments: {
+            role: "executor",
+            actorId: "exec-east",
+            identityToken: instEastToken.token,
+            taskId: "CONF-MI-01",
+          },
+        },
+      },
+      baseCfg,
+    )
+    const mcpCrossRes = mcpCrossInst?.result as { isError: boolean; content: Array<{ text: string }> }
+    expect(mcpCrossRes.isError).toBe(true)
+    expect(JSON.parse(mcpCrossRes.content[0]!.text)).toMatchObject({
+      code: "INSTANCE_MISMATCH",
+    })
+    expect(await fs.readFile(ws.boardPath, "utf8")).toBe(boardBefore)
+
+    // 11C: Matching `DCOS_BRIDGE_INSTANCE_ID=bridge-east-01` succeeds cleanly
+    vi.stubEnv("DCOS_BRIDGE_INSTANCE_ID", "bridge-east-01")
+    const mcpValidInst = await handleJsonRpcMessage(
+      {
+        jsonrpc: "2.0",
+        id: 1103,
+        method: "tools/call",
+        params: {
+          name: "dcos_claim_task",
+          arguments: {
+            role: "executor",
+            actorId: "exec-east",
+            identityToken: instEastToken.token,
+            taskId: "CONF-MI-01",
+          },
+        },
+      },
+      baseCfg,
+    )
+    expect((mcpValidInst?.result as { isError: boolean }).isError).toBe(false)
+  })
+
+  it(
+    "12. [Revocation Store Fault Fail-Closed & Concurrent Revocations] rejects corrupt/inaccessible revocation stores across MCP & HTTP and serializes multi-process revocations",
+    async () => {
+      const ws = await createConformanceWorkspace([
+        makeBoardItem({ id: "CONF-REVFAULT-01", status: "open" }),
+        makeBoardItem({ id: "CONF-REVFAULT-02", status: "open" }),
+      ])
+
+      const exec = issueAgentIdentityToken(
+        {
+          tokenId: "tok-revfault-exec",
+          actorId: "exec-revfault",
+          role: "executor",
+          instanceId: "inst-revfault-1",
+          issuedAt: BASE_NOW.getTime() - 1_000,
+        },
+        SIGNING_SECRET,
+      )
+
+      // Queue a valid Hold item BEFORE injecting revocation store faults so HTTP Hold release can be tested!
+      const held = await dcosClaimTask(
+        {
+          role: "executor",
+          actorId: "exec-revfault",
+          identityToken: exec.token,
+          taskId: "CONF-REVFAULT-01",
+        },
+        { ...ws.config, escalateTools: ["dcos_claim_task"] },
+      )
+      expect(held.decision).toBe("escalate")
+      const holdId = held.hold!.holdId
+
+      const boardBefore = await fs.readFile(ws.boardPath, "utf8")
+      const holdsBefore = await fs.readFile(ws.holdsPath, "utf8")
+
+      vi.stubEnv("DCOS_WRITE_TOKEN", "rf-write-token")
+      vi.stubEnv("DCOS_HUMAN_SIGNOFF_TOKEN", "rf-isolated-human-token")
+
+      const assertBothEntrypointsFailClosed = async (customRevocationsPath: string) => {
+        const cfg = { ...ws.config, revocationsPath: customRevocationsPath }
+
+        // MCP entrypoint (`tools/call`)
+        const mcpResp = await handleJsonRpcMessage(
+          {
+            jsonrpc: "2.0",
+            id: 1201,
+            method: "tools/call",
+            params: {
+              name: "dcos_claim_task",
+              arguments: {
+                role: "executor",
+                actorId: "exec-revfault",
+                identityToken: exec.token,
+                taskId: "CONF-REVFAULT-02",
+              },
+            },
+          },
+          cfg,
+        )
+        const mcpRes = mcpResp?.result as { isError: boolean; content: Array<{ text: string }> }
+        expect(mcpRes.isError).toBe(true)
+        expect(JSON.parse(mcpRes.content[0]!.text)).toMatchObject({
+          code: "REVOCATION_STORE_UNAVAILABLE",
+        })
+
+        // HTTP entrypoint (`POST /api/collab/bridge-holds`)
+        const holdsHandler = createBridgeHoldsPostHandler(cfg)
+        const httpRes = await holdsHandler(
+          new NextRequest("http://localhost:3000/api/collab/bridge-holds", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "x-dcos-human-signoff-token": "rf-isolated-human-token",
+            },
+            body: JSON.stringify({ holdId, action: "approve" }),
+          }),
+        )
+        expect(httpRes.status).toBe(503)
+        expect(await httpRes.json()).toMatchObject({
+          ok: false,
+          code: "REVOCATION_STORE_UNAVAILABLE",
+        })
+      }
+
+      // 12A: Corrupt JSON syntax in revocation file -> Fail-Closed (NEVER treated as empty table!)
+      const corruptJsonPath = path.join(ws.root, "corrupt-syntax-revocations.json")
+      await fs.writeFile(corruptJsonPath, "{corrupt-json-payload", "utf8")
+      await assertBothEntrypointsFailClosed(corruptJsonPath)
+
+      // 12B: Valid JSON but malformed schema (e.g. `[]` or non-array `revokedTokens`) -> Fail-Closed!
+      const badSchemaPath = path.join(ws.root, "bad-schema-revocations.json")
+      await fs.writeFile(badSchemaPath, '{"revokedTokens":"tampered-string"}', "utf8")
+      await assertBothEntrypointsFailClosed(badSchemaPath)
+
+      // 12C: Unreadable / inaccessible revocation path (directory at target path `EISDIR`, and file blocking parent directory)
+      const dirInsteadOfFilePath = path.join(ws.root, "dir-as-revocations.json")
+      await fs.mkdir(dirInsteadOfFilePath, { recursive: true })
+      await assertBothEntrypointsFailClosed(dirInsteadOfFilePath)
+
+      const parentBlockerFile = path.join(ws.root, "not-a-directory")
+      await fs.writeFile(parentBlockerFile, "blocker", "utf8")
+      await assertBothEntrypointsFailClosed(path.join(parentBlockerFile, "identity-revocations.json"))
+
+      // Confirm zero state mutation occurred during all storage fault tests
+      expect(await fs.readFile(ws.boardPath, "utf8")).toBe(boardBefore)
+      expect(await fs.readFile(ws.holdsPath, "utf8")).toBe(holdsBefore)
+
+      // 12D: Multi-process concurrent revocation stress (8 independent OS child processes writing simultaneously)
+      const concurrentRevPath = path.join(ws.root, ".data", "concurrent-revocations.json")
+      const workerCount = 8
+      const barrierMs = Date.now() + 350
+
+      const childRevokeScript = `
+        import { revokeAgentInstance, revokeAgentToken } from "./lib/mcp-bridge/identity.ts";
+        (async () => {
+          const p = JSON.parse(process.env.DCOS_CONC_REV_PAYLOAD);
+          const wait = p.barrierMs - Date.now();
+          if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+          await revokeAgentToken(
+            { tokenId: p.tokenId, actorId: p.actorId },
+            { revocationsPath: p.revocationsPath },
+          );
+          await revokeAgentInstance(p.instanceId, { revocationsPath: p.revocationsPath });
+          process.stdout.write(JSON.stringify({ ok: true, pid: process.pid }));
+        })().catch((e) => { process.stderr.write(String(e)); process.exit(1); });
+      `
+
+      const childResults = await Promise.all(
+        Array.from({ length: workerCount }, (_, idx) => {
+          const i = idx + 1
+          return new Promise<{ ok: boolean; pid: number }>((resolve, reject) => {
+            const child = spawn(process.execPath, [TSX_CLI_PATH, "-e", childRevokeScript], {
+              cwd: process.cwd(),
+              stdio: ["ignore", "pipe", "pipe"],
+              windowsHide: true,
+              env: {
+                ...process.env,
+                DCOS_CONC_REV_PAYLOAD: JSON.stringify({
+                  barrierMs,
+                  revocationsPath: concurrentRevPath,
+                  tokenId: `conc-tok-${i}`,
+                  actorId: `conc-actor-${i}`,
+                  instanceId: `conc-inst-${i}`,
+                }),
+              },
+            })
+            let stdout = ""
+            let stderr = ""
+            child.stdout.setEncoding("utf8")
+            child.stderr.setEncoding("utf8")
+            child.stdout.on("data", (c: string) => {
+              stdout += c
+            })
+            child.stderr.on("data", (c: string) => {
+              stderr += c
+            })
+            child.on("error", reject)
+            child.on("close", (code) => {
+              if (code !== 0) {
+                reject(new Error(`Concurrent revoke child ${i} failed (${code}): ${stderr}`))
+                return
+              }
+              resolve(JSON.parse(stdout.trim()))
+            })
+          })
+        }),
+      )
+
+      expect(new Set(childResults.map((r) => r.pid)).size).toBe(workerCount)
+
+      const persisted = JSON.parse(await fs.readFile(concurrentRevPath, "utf8")) as {
+        revokedTokens: string[]
+        revokedActors: string[]
+        revokedInstances: string[]
+      }
+      for (let i = 1; i <= workerCount; i++) {
+        expect(persisted.revokedTokens).toContain(`conc-tok-${i}`)
+        expect(persisted.revokedActors).toContain(`conc-actor-${i}`)
+        expect(persisted.revokedInstances).toContain(`conc-inst-${i}`)
+      }
+
+      // Verify MCP rejects a token from any of the concurrently revoked entries
+      const sampleRevokedToken = issueAgentIdentityToken(
+        {
+          tokenId: "conc-tok-8",
+          actorId: "fresh-actor",
+          role: "executor",
+          issuedAt: BASE_NOW.getTime() - 500,
+        },
+        SIGNING_SECRET,
+      )
+      const postConcMcp = await handleJsonRpcMessage(
+        {
+          jsonrpc: "2.0",
+          id: 1209,
+          method: "tools/call",
+          params: {
+            name: "dcos_claim_task",
+            arguments: {
+              role: "executor",
+              actorId: "fresh-actor",
+              identityToken: sampleRevokedToken.token,
+              taskId: "CONF-REVFAULT-02",
+            },
+          },
+        },
+        { ...ws.config, revocationsPath: concurrentRevPath },
+      )
+      const postConcRes = postConcMcp?.result as { isError: boolean; content: Array<{ text: string }> }
+      expect(postConcRes.isError).toBe(true)
+      expect(JSON.parse(postConcRes.content[0]!.text)).toMatchObject({ code: "TOKEN_REVOKED" })
+    },
+    30_000,
+  )
 })

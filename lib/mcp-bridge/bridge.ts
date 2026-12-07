@@ -25,6 +25,7 @@ import {
   isAgentIdentityRevoked,
   issueAgentIdentityToken,
   resolveRevocationsPath,
+  RevocationStoreError,
   revokeAgentInstance,
   revokeAgentToken,
   verifyAgentIdentityToken,
@@ -57,6 +58,7 @@ export {
   matchProtectedGovernancePath,
   PROTECTED_GOVERNANCE_PATHS,
   resolveRevocationsPath,
+  RevocationStoreError,
   revokeAgentInstance,
   revokeAgentToken,
   verifyAgentIdentityToken,
@@ -69,7 +71,9 @@ export {
 }
 
 export type DcosBridgeErrorCode =
+  | "IDENTITY_CONFIG_INVALID"
   | "IDENTITY_CONFIG_MISSING"
+  | "REVOCATION_STORE_UNAVAILABLE"
   | "AUTH_DENIED"
   | "TOKEN_EXPIRED"
   | "TOKEN_REVOKED"
@@ -112,6 +116,8 @@ export interface DcosBridgeConfig {
   requireVerifiedIdentity?: boolean
   allowInsecureLegacyIdentity?: boolean
   isOfficialBridgeEntrypoint?: boolean
+  demoMode?: boolean
+  multiInstanceMode?: boolean
   expectedInstanceId?: string
   sessionIdentityToken?: string
   revocationsPath?: string
@@ -132,6 +138,7 @@ export interface ResolvedBridgeConfig {
   allowInsecureLegacyIdentity: boolean
   isOfficialBridgeEntrypoint: boolean
   isDemoWorkspace: boolean
+  multiInstanceMode: boolean
   expectedInstanceId?: string
   sessionIdentityToken?: string
   revocationsPath: string
@@ -144,21 +151,41 @@ function parseEnvBoolean(raw: string | undefined): boolean {
   return normalized === "true" || normalized === "1" || normalized === "yes"
 }
 
-function isDemoBoardPath(boardPath: string): boolean {
-  const segments = path.resolve(boardPath).split(path.sep)
+function isPathInsideDemoSandbox(candidatePath: string, repoRoot: string): boolean {
+  const resolvedCandidate = path.resolve(candidatePath)
+  const resolvedRepo = path.resolve(repoRoot)
+  // Explicitly forbid treating real `<repoRoot>/data` or `<repoRoot>/.data` as demo sandbox!
+  for (const protectedRuntimeDir of [
+    path.join(resolvedRepo, "data"),
+    path.join(resolvedRepo, ".data"),
+  ]) {
+    if (
+      resolvedCandidate === protectedRuntimeDir ||
+      resolvedCandidate.startsWith(`${protectedRuntimeDir}${path.sep}`)
+    ) {
+      return false
+    }
+  }
+  const segments = resolvedCandidate.split(path.sep)
   return segments.some((seg) => seg.toLowerCase() === ".demo-data")
 }
 
 export function resolveBridgeConfig(config: DcosBridgeConfig = {}): ResolvedBridgeConfig {
+  const isProduction = process.env.NODE_ENV === "production"
   const repoRoot = path.resolve(config.repoRoot ?? process.env.DCOS_REPO_ROOT ?? process.cwd())
   const boardPath = path.resolve(
     config.boardPath ?? process.env.DCOS_BOARD_PATH ?? path.join(repoRoot, "data", "court_board.json"),
   )
+  const boardInDemoSandbox = isPathInsideDemoSandbox(boardPath, repoRoot)
   const backupDir = path.resolve(
     config.backupDir ?? path.join(path.dirname(boardPath), "backups"),
   )
   const memoryInboxDir = path.resolve(
-    config.memoryInboxDir ?? process.env.DCOS_MEMORY_INBOX_DIR ?? path.join(repoRoot, "memory", "inbox"),
+    config.memoryInboxDir ??
+      process.env.DCOS_MEMORY_INBOX_DIR ??
+      (boardInDemoSandbox
+        ? path.join(path.dirname(boardPath), "memory-inbox")
+        : path.join(repoRoot, "memory", "inbox")),
   )
   const holdsPath = resolveHoldsPath(boardPath, config.holdsPath)
   const pinnedRole = (config.pinnedRole ?? process.env.DCOS_BRIDGE_PINNED_ROLE)?.trim() || undefined
@@ -168,27 +195,78 @@ export function resolveBridgeConfig(config: DcosBridgeConfig = {}): ResolvedBrid
   const allowInsecureLegacyIdentity =
     config.allowInsecureLegacyIdentity ?? parseEnvBoolean(process.env.DCOS_ALLOW_INSECURE_LEGACY_IDENTITY)
   const isOfficialBridgeEntrypoint = Boolean(config.isOfficialBridgeEntrypoint)
-  const isDemoWorkspace = parseEnvBoolean(process.env.DCOS_DEMO_MODE) || isDemoBoardPath(boardPath)
+
+  const demoFlagRequested = config.demoMode === true || parseEnvBoolean(process.env.DCOS_DEMO_MODE)
+  const hasAnyDemoMarker = demoFlagRequested || boardInDemoSandbox
   const explicitRequireVerified =
     config.requireVerifiedIdentity ??
-    (process.env.DCOS_REQUIRE_VERIFIED_IDENTITY !== undefined
+    (process.env.DCOS_REQUIRE_VERIFIED_IDENTITY !== undefined &&
+    process.env.DCOS_REQUIRE_VERIFIED_IDENTITY.trim() !== ""
       ? parseEnvBoolean(process.env.DCOS_REQUIRE_VERIFIED_IDENTITY)
       : undefined)
 
-  // L2.1 default strict enforcement:
-  // Enforced automatically in `NODE_ENV === "production"`, on the official MCP stdio entrypoint,
-  // and in non-test runtimes — unless running in isolated `.demo-data/` Demo mode or explicitly
-  // opted into `DCOS_ALLOW_INSECURE_LEGACY_IDENTITY=true`.
-  const defaultStrictByEnvironment =
-    !isDemoWorkspace &&
-    !allowInsecureLegacyIdentity &&
-    (process.env.NODE_ENV === "production" ||
-      isOfficialBridgeEntrypoint ||
-      process.env.NODE_ENV !== "test")
+  // P1 Production Non-Downgrade Gate:
+  // In `NODE_ENV === "production"`, unconditionally forbid `allowInsecureLegacyIdentity: true`,
+  // `requireVerifiedIdentity: false`, and any Demo mode / `.demo-data` bypass attempt.
+  if (isProduction) {
+    if (allowInsecureLegacyIdentity) {
+      throw new DcosBridgeError(
+        "IDENTITY_CONFIG_INVALID",
+        "生产环境（NODE_ENV=production）严禁启用 DCOS_ALLOW_INSECURE_LEGACY_IDENTITY，拒绝降级严格身份校验。",
+      )
+    }
+    if (explicitRequireVerified === false) {
+      throw new DcosBridgeError(
+        "IDENTITY_CONFIG_INVALID",
+        "生产环境（NODE_ENV=production）严禁关闭严格身份校验（DCOS_REQUIRE_VERIFIED_IDENTITY=false）。",
+      )
+    }
+    if (hasAnyDemoMarker) {
+      throw new DcosBridgeError(
+        "IDENTITY_CONFIG_INVALID",
+        "生产环境（NODE_ENV=production）严禁通过 DCOS_DEMO_MODE 或 .demo-data 沙箱标记绕过生产写保护。",
+      )
+    }
+  }
 
-  const requireVerifiedIdentity = explicitRequireVerified ?? defaultStrictByEnvironment
+  // Non-production Demo Sandbox Isolation Gate:
+  // `DCOS_DEMO_MODE` is strictly confined to `.demo-data/` paths and may NEVER target real `data/` or `.data/`.
+  if (demoFlagRequested) {
+    const holdsInDemoSandbox = isPathInsideDemoSandbox(holdsPath, repoRoot)
+    const inboxInDemoSandbox = isPathInsideDemoSandbox(memoryInboxDir, repoRoot)
+    if (!boardInDemoSandbox || !holdsInDemoSandbox || !inboxInDemoSandbox) {
+      throw new DcosBridgeError(
+        "IDENTITY_CONFIG_INVALID",
+        "DCOS_DEMO_MODE 仅允许在隔离的 .demo-data/ 沙箱目录内生效，严禁指向正式 data/ 或 .data/ 运行态路径。",
+      )
+    }
+  }
+
+  const isDemoWorkspace = !isProduction && boardInDemoSandbox
+
+  // L2.2 Multi-Instance Boundary Gate:
+  // When `DCOS_MULTI_INSTANCE=true`, `DCOS_BRIDGE_INSTANCE_ID` (`expectedInstanceId`) is mandatory.
+  const multiInstanceMode =
+    config.multiInstanceMode ?? parseEnvBoolean(process.env.DCOS_MULTI_INSTANCE)
   const expectedInstanceId =
     (config.expectedInstanceId ?? process.env.DCOS_BRIDGE_INSTANCE_ID)?.trim() || undefined
+  if (multiInstanceMode && !expectedInstanceId) {
+    throw new DcosBridgeError(
+      "IDENTITY_CONFIG_INVALID",
+      "多实例模式已启用（DCOS_MULTI_INSTANCE=true），必须显式配置唯一的 DCOS_BRIDGE_INSTANCE_ID；拒绝无实例绑定的启动或写入。",
+    )
+  }
+
+  // L2.1 default strict enforcement:
+  const defaultStrictByEnvironment =
+    isProduction ||
+    (!isDemoWorkspace &&
+      !allowInsecureLegacyIdentity &&
+      (isOfficialBridgeEntrypoint || process.env.NODE_ENV !== "test"))
+
+  const requireVerifiedIdentity = isProduction
+    ? true
+    : (explicitRequireVerified ?? defaultStrictByEnvironment)
   const sessionIdentityToken =
     (config.sessionIdentityToken ?? process.env.DCOS_AGENT_IDENTITY_TOKEN)?.trim() || undefined
   const revocationsPath = resolveRevocationsPath({
@@ -210,6 +288,7 @@ export function resolveBridgeConfig(config: DcosBridgeConfig = {}): ResolvedBrid
     allowInsecureLegacyIdentity,
     isOfficialBridgeEntrypoint,
     isDemoWorkspace,
+    multiInstanceMode,
     expectedInstanceId,
     sessionIdentityToken,
     revocationsPath,
@@ -309,6 +388,13 @@ async function verifyBridgeActorContext(
   requiredTool: BridgeToolCapabilityName,
   internal?: InternalExecutionContext,
 ): Promise<ActorContext> {
+  if (resolved.requireVerifiedIdentity && !resolved.identitySigningSecret) {
+    throw new DcosBridgeError(
+      "IDENTITY_CONFIG_MISSING",
+      "严格身份校验已启用，但缺少签名密钥 DCOS_IDENTITY_SIGNING_SECRET；禁止回退到自报 role/actorId，拒绝执行操作。",
+    )
+  }
+
   const actor = assertActorContext(input, resolved)
 
   if (internal?.humanApprovedHold) {
@@ -322,18 +408,26 @@ async function verifyBridgeActorContext(
         "Hold 放行执行时禁止篡改原始调用主体（role / actorId）。",
       )
     }
-    const revCheck = await isAgentIdentityRevoked(
-      {
-        tokenId: internal.humanApprovedHold.verifiedIdentity?.tokenId,
-        actorId: actor.actorId,
-        instanceId: internal.humanApprovedHold.verifiedIdentity?.instanceId,
-      },
-      {
-        revocationsPath: resolved.revocationsPath,
-        boardPath: resolved.boardPath,
-        repoRoot: resolved.repoRoot,
-      },
-    )
+    let revCheck: { revoked: boolean; by?: "tokenId" | "actorId" | "instanceId" }
+    try {
+      revCheck = await isAgentIdentityRevoked(
+        {
+          tokenId: internal.humanApprovedHold.verifiedIdentity?.tokenId,
+          actorId: actor.actorId,
+          instanceId: internal.humanApprovedHold.verifiedIdentity?.instanceId,
+        },
+        {
+          revocationsPath: resolved.revocationsPath,
+          boardPath: resolved.boardPath,
+          repoRoot: resolved.repoRoot,
+        },
+      )
+    } catch (error) {
+      if (error instanceof RevocationStoreError) {
+        throw new DcosBridgeError("REVOCATION_STORE_UNAVAILABLE", error.message, { cause: error })
+      }
+      throw error
+    }
     if (revCheck.revoked) {
       throw new DcosBridgeError(
         "TOKEN_REVOKED",

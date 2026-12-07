@@ -65,17 +65,26 @@ is not — including via forged forwarding headers — that is in scope.
 
 ### 6. Scoped agent identity & Bridge-level governance write protection (L2)
 
-- **Strict verified identity by default**: In `NODE_ENV=production` and on the official MCP
-  stdio server entrypoint (`scripts/dcos-mcp-server.ts`), `dcos-bridge` requires HMAC-SHA256
-  signed `dcos_id_v1` tokens (`DCOS_IDENTITY_SIGNING_SECRET`) by default. Missing signing
-  secrets fail closed with `IDENTITY_CONFIG_MISSING` — never silently falling back to
-  self-reported `role`/`actorId`.
-- **Instance binding & cross-process revocation**: Setting `DCOS_BRIDGE_INSTANCE_ID` binds
-  accepted tokens to a specific `claims.instanceId` (`INSTANCE_MISMATCH` on mismatch).
-  `revokeAgentToken()` and `revokeAgentInstance()` persist to a `withFileLock()`-protected
-  shared file (`DCOS_IDENTITY_REVOCATIONS_PATH`, or `.data/identity-revocations.json` by
-  default) so independent OS processes observe revocations immediately. Newly issued tokens
-  follow least privilege and disallow wildcard `*` capabilities by default.
+- **Non-downgradeable strict identity in production**: In `NODE_ENV=production` and on the
+  official MCP stdio server entrypoint (`scripts/dcos-mcp-server.ts`), `dcos-bridge` requires
+  HMAC-SHA256 signed `dcos_id_v1` tokens (`DCOS_IDENTITY_SIGNING_SECRET`) by default.
+  Production mode **unconditionally forbids** `DCOS_ALLOW_INSECURE_LEGACY_IDENTITY=true`,
+  `DCOS_REQUIRE_VERIFIED_IDENTITY=false`, and `DCOS_DEMO_MODE` / `.demo-data/` bypass flags
+  (`IDENTITY_CONFIG_INVALID`); missing signing secrets fail closed with
+  `IDENTITY_CONFIG_MISSING` before any disk write occurs. Legitimate `.demo-data/` sandboxes
+  are permitted only in non-production Demo mode and cannot point at `data/` or `.data/`.
+- **Explicit multi-instance boundary & fail-closed revocation**:
+  - **Single-instance honesty**: Deployments that leave `DCOS_BRIDGE_INSTANCE_ID` unset do
+    **not** enforce cross-instance token isolation and must not be represented as doing so.
+    Multi-instance deployments must set `DCOS_MULTI_INSTANCE=true`, which refuses startup and
+    writes (`IDENTITY_CONFIG_INVALID`) unless `DCOS_BRIDGE_INSTANCE_ID` is configured
+    (`INSTANCE_MISMATCH` on cross-instance reuse).
+  - **Fail-closed revocation store**: `revokeAgentToken()` and `revokeAgentInstance()` persist
+    via `withFileLock()` to `DCOS_IDENTITY_REVOCATIONS_PATH` (default
+    `.data/identity-revocations.json`). If the revocation file is corrupted, malformed, or
+    inaccessible, both MCP and HTTP entrypoints fail closed with
+    `REVOCATION_STORE_UNAVAILABLE` rather than treating storage errors as an empty revocation
+    list. Newly issued tokens follow least privilege and disallow wildcard `*` by default.
 - **Bridge-level governance write protection（Bridge 写入通道级自保护）**: `dcos-bridge`
   hard-denies (`GOVERNANCE_SELF_PROTECTION`) ordinary agents (`executor`, `reviewer`, `ops`,
   `strategist`) attempting to modify, overwrite, or redirect Bridge writes onto protected
@@ -87,12 +96,13 @@ is not — including via forged forwarding headers — that is in scope.
 
 ## Governance Coverage Matrix / 治理入口覆盖矩阵
 
-| Entrypoint / 入口通道 | Governance Status / 受控状态 | Enforced Controls / 实际生效的边界与限制 |
-| :--- | :--- | :--- |
-| **`dcos-mcp-bridge` (`scripts/dcos-mcp-server.ts` / `lib/mcp-bridge/`)** | ✅ **Governed (已受控)** | Default strict HMAC-SHA256 identity (`IDENTITY_CONFIG_MISSING` fail-closed), `DCOS_BRIDGE_INSTANCE_ID` (`INSTANCE_MISMATCH`), shared file-backed token/actor/instance revocation, per-tool capability check, `withFileLock()` + SHA-256 `expectedResourceHash` CAS, Hold escalation, and **Bridge-level governance write protection** (`GOVERNANCE_SELF_PROTECTION`). |
-| **`/api/collab/signoff`, `/api/collab/bridge-holds`, `/api/human-intent-local-mvp/[runId]/decision`** | ✅ **Governed (已受控)** | Requires isolated `DCOS_HUMAN_SIGNOFF_TOKEN` (refuses `DCOS_WRITE_TOKEN` / `DCOS_API_KEY` and refuses non-isolated reuse); re-evaluates all hard-deny, revocation, immutable-actor, and CAS checks on Hold release. |
-| **`/api/court-board`, `/api/court-board/comment`, `/api/fanbox`, mutating Next.js routes** | ✅ **Governed (已受控)** | Explicit server auth (`DCOS_WRITE_TOKEN` / `DCOS_API_KEY`), `Origin` validation on cookies, `DCOS_ALLOW_JSON_WRITE` dry-run default, and state-machine completion gate (`needs_human` / `review_pending → done` blocked on public routes). |
-| **Raw host shell (`bash`, `powershell`, `rm`, `echo > ...`) & host IDE native file-write tools** | ⚠️ **Ungoverned in L2 (未受控宿主直写)** | **Not intercepted by `dcos-bridge`.** An agent granted unrestricted local shell or direct host filesystem write permissions by its host IDE/CLI can modify files on disk directly without calling DCOS. *Mitigation today*: run untrusted agents inside read-only/path-scoped OS sandboxes (e.g. `codex exec --sandbox read-only`) and route state mutations through `dcos-bridge`; OS/container capability containment is planned in **L4**. |
+| Channel / 通道类别 | Concrete Entrypoints / 具体入口 | Authentication & Authorization / 认证与授权边界 | Lock, CAS & Audit / 并发锁、CAS 与审计机制 | Status / 受控状态 |
+| :--- | :--- | :--- | :--- | :--- |
+| **Agent 身份认证（Bridge / MCP Signed Identity）** | `scripts/dcos-mcp-server.ts` (`startStdioMcpServer`), `lib/mcp-bridge/` (`dcos_list_unblocked_tasks`, `dcos_claim_task`, `dcos_write_memory_inbox`, `dcos_submit_review`) | HMAC-SHA256 `dcos_id_v1` scoped tokens (`DCOS_IDENTITY_SIGNING_SECRET`; non-downgradeable in `production` via `IDENTITY_CONFIG_INVALID` / `IDENTITY_CONFIG_MISSING`); `DCOS_MULTI_INSTANCE=true` + `DCOS_BRIDGE_INSTANCE_ID` (`INSTANCE_MISMATCH`; unset single-instance mode does *not* isolate instances); fail-closed revocation store (`REVOCATION_STORE_UNAVAILABLE`); per-tool least-privilege capability + role + `SELF_REVIEW_FORBIDDEN` + Bridge-level write protection (`GOVERNANCE_SELF_PROTECTION`). | `withFileLock()` + SHA-256 `expectedResourceHash` CAS (`RESOURCE_DRIFT_CONFLICT`), Hold queue (`bridge_holds.json`), structured board comments & rotating backups. | ✅ **Governed (已受控)** |
+| **人类终审认证（Isolated Human Sign-Off）** | `POST /api/collab/signoff`, `POST /api/collab/bridge-holds`, `POST /api/human-intent-local-mvp/[runId]/decision` | Dedicated `DCOS_HUMAN_SIGNOFF_TOKEN` (`x-dcos-human-signoff-token` header or `Origin`-verified same-origin cookie via `checkDcosHumanSignoffAccess`); runtime-enforced non-reuse against `DCOS_WRITE_TOKEN` & `DCOS_API_KEY` (`HUMAN_SIGNOFF_NOT_ISOLATED`); unforgeable server `Symbol` proof; exclusive authority for `needs_human → done` and Hold release. | Hold release re-runs all hard-deny, immutable-actor, fail-closed revocation store, and anchored `expectedResourceHash` CAS checks inside `withFileLock()`; records operator label, timestamp, and sign-off audit comment. | ✅ **Governed (已受控)** |
+| **普通操作员认证（Operator Session / Cookie / Origin）** | `POST /api/remote-auth`, `POST /api/court-board`, `POST /api/court-board/comment`, `POST /api/collab/agents`, `POST /api/collab/dry-run`, `GET /api/collab/diff`, `/api/court-board/decision-approval`, `/api/court-board/manual-verdict`, `/api/court-board/finalize`, `/api/court-board/review-*` | `DCOS_WRITE_TOKEN` (`x-dcos-token` header or `HttpOnly; SameSite=Strict` cookie with strict `Origin` match via `checkDcosOperatorAccess`; spoofable `Sec-Fetch-Site` and forged `X-Forwarded-For` rejected). Public board routes explicitly block `review_pending` / `needs_human → done` and forbid `lastReview` / `claimedBy` tampering. | `courtBoardStore` serialized under `withFileLock()`, `decisionApproval` content-digest CAS & review verdict idempotency keys, `DCOS_ALLOW_JSON_WRITE` persistence gate, and board audit comments. | ✅ **Governed (已受控)** |
+| **其他服务端写入入口（Other Server Write Endpoints）** | `POST /api/fanbox`, `POST /api/executions` (& cancel), `POST /api/agent-run`, `POST /api/agent-sessions/*`, `POST /api/decisions/ledger`, `POST /api/events`, `POST /api/heartbeat`, `POST /api/observations`, `POST /api/step-review`, `POST /api/publish/*` | Verified by `tests/mutating-route-scan.test.ts` (37/37 mutating routes enforce server auth: `requireConfiguredApiKey` `X-DCOS-API-Key`, `checkDcosWriteAccess`, `checkPublishWriteAccess` + dedicated `DCOS_PUBLISH_REVIEW_TOKEN`, or authenticated harness callback). | Dry-run by default (`DCOS_ALLOW_JSON_WRITE=false`, `DCOS_ALLOW_PUBLISH_APPROVAL_WRITE=false`, `DCOS_ALLOW_SAU_EXECUTE=false`), budget/approval revision & idempotency guards, append-only decision/audit logs. | ✅ **Governed (已受控)** |
+| **未受控宿主直写入口（Raw Host Shell & Host IDE Native Write Tools）** | Direct host shell commands (`bash`, `powershell`, `rm`, `sed`, `echo > ...`) and host IDE native file-edit tools (`Edit` / `Write`) invoked outside DCOS | **Not intercepted by `dcos-bridge` or Next.js HTTP routes.** An agent granted unrestricted local shell or direct host filesystem write access by its host IDE/CLI can modify files on disk without calling DCOS. | *Mitigation today*: run untrusted agents inside read-only/path-scoped host sandboxes (e.g. `codex exec --sandbox read-only`) and route mutations through `dcos-bridge`; OS/container capability containment is planned in **L4**. | ⚠️ **Ungoverned in L2 (未受控宿主直写)** |
 
 ## Core security invariant test index / 核心安全不变量测试索引
 
@@ -106,7 +116,7 @@ the Vitest suite:
 | **Hold queue `patchedArgs` policy re-check** | `tests/dcos-mcp-bridge.test.ts` | Escalates high-risk/overwrite calls into Hold without touching disk; re-runs full `deny` boundaries on `patchedArgs` (e.g. blocks `../approved/` path traversal with `PATH_FORBIDDEN`) and enforces `expectedResourceHash` CAS on release. |
 | **`.demo-data/` sandbox isolation** (`npm run demo`) | `tests/demo-mode-isolation.test.ts` | Refuses to seed into production `data/`; runs end-to-end Hold `patchedArgs` CAS release and human sign-off in an isolated workspace while keeping `data/court_board.json` byte-for-byte untouched. |
 | **Operator cookie & forwarded-header hardening** | `tests/dcos-operator-auth.test.ts` | Enforces `Origin` header validation on cookie auth (ignoring spoofable `Sec-Fetch-Site`) and refuses forged `X-Forwarded-For` / `X-Forwarded-Host` localhost headers. |
-| **L2 adversarial governance conformance (9 invariants)** | `tests/conformance/governance-conformance.test.ts` | End-to-end adversarial suite covering HMAC-SHA256 scoped agent identity (forged/unsigned/role-spoofed self-review, expired & revoked tokens), strict fail-closed missing-secret check (`IDENTITY_CONFIG_MISSING`), cross-process shared `tokenId`/`instanceId` revocation & `INSTANCE_MISMATCH`, least-privilege capability scoping (no default `*`), CAS drift conflict, Hold replay & `patchedArgs` escalation, Bridge-level governance write protection, and human sign-off impersonation. |
+| **L2 adversarial governance conformance (12 invariants)** | `tests/conformance/governance-conformance.test.ts` | End-to-end adversarial suite across real MCP & HTTP entrypoints covering forged/unsigned/role-spoofed self-review, expired & revoked tokens, production non-downgrade (`IDENTITY_CONFIG_INVALID` / `IDENTITY_CONFIG_MISSING`), `DCOS_MULTI_INSTANCE` & `INSTANCE_MISMATCH`, fail-closed corrupt/inaccessible revocation store (`REVOCATION_STORE_UNAVAILABLE`) + multi-process concurrent revocations, least-privilege capability scoping, CAS drift conflict, Hold replay & `patchedArgs` escalation, Bridge-level governance write protection, and human sign-off impersonation. |
 
 Run the standalone L2 adversarial conformance suite:
 
@@ -164,8 +174,10 @@ Please give us a reasonable window to ship a fix before public disclosure.
 - Set `DCOS_HUMAN_SIGNOFF_TOKEN`, `DCOS_WRITE_TOKEN`, `DCOS_API_KEY`, and
   `DCOS_IDENTITY_SIGNING_SECRET` to **distinct** random values. Generate them; don't reuse
   an existing password.
-- Set `DCOS_BRIDGE_INSTANCE_ID` when running dedicated bridge instances, and keep
-  `DCOS_ALLOW_INSECURE_LEGACY_IDENTITY=false` in production.
+- Set `DCOS_MULTI_INSTANCE=true` and a unique `DCOS_BRIDGE_INSTANCE_ID` per bridge process in
+  multi-instance deployments (single-instance mode without `DCOS_BRIDGE_INSTANCE_ID` does not
+  enforce cross-instance isolation); never set `DCOS_ALLOW_INSECURE_LEGACY_IDENTITY=true` in
+  production (rejected at runtime).
 - Leave `DCOS_ALLOW_JSON_WRITE` unset/false unless you intend a write endpoint to persist.
 - Treat `.env.local`, `.data/` (including `.data/identity-revocations.json`), and live
   `data/*.json` as runtime state — they must not be committed or shared.
@@ -184,7 +196,7 @@ DCOS 是本地优先的控制平面，默认只绑 `127.0.0.1`。本项目承诺
    不静默覆盖；跨进程用 `wx` 原子锁。
 4. 默认 dry-run，只有显式开启 `DCOS_ALLOW_JSON_WRITE=true` 才落盘。
 5. 服务只绑回环，转发头逐跳校验，不单凭 `X-Forwarded-For` 判定本机。
-6. 生产环境与正式 MCP Bridge 入口默认强制校验 HMAC-SHA256 作用域身份令牌（缺失密钥报 `IDENTITY_CONFIG_MISSING` 禁回退），支持实例强绑定（`DCOS_BRIDGE_INSTANCE_ID`）与跨进程共享持久化吊销（`DCOS_IDENTITY_REVOCATIONS_PATH`）；当前自保护边界诚实界定为 **Bridge 写入通道级自保护（Bridge-level governance write protection）**，针对宿主直接执行未受限本地 Shell/直写磁盘的场景请结合只读沙箱（详见上文「治理入口覆盖矩阵」）。
+6. 生产环境与正式 MCP Bridge 入口默认强制校验 HMAC-SHA256 作用域身份令牌（生产下无条件拒绝关闭严格校验、启用旧兼容开关或挂载 Demo 标记，报 `IDENTITY_CONFIG_INVALID` / `IDENTITY_CONFIG_MISSING`）；多实例模式（`DCOS_MULTI_INSTANCE=true`）强制要求配置 `DCOS_BRIDGE_INSTANCE_ID`（未配置的单实例模式不宣称跨实例隔离）；共享吊销表损坏或不可访问时一律以 `REVOCATION_STORE_UNAVAILABLE` Fail-Closed 拒绝；当前自保护边界诚实界定为 **Bridge 写入通道级自保护（Bridge-level governance write protection）**（细分五类通道详见上文「治理入口覆盖矩阵」）。
 
 上述核心不变量（CAS 漂移冲突拦截、`DCOS_HUMAN_SIGNOFF_TOKEN` 凭据物理隔离、Hold 改参重检与 `.demo-data/` 演示数据隔离）均可直接通过上文「核心安全不变量测试索引」中的单测文件一键运行核验。
 
