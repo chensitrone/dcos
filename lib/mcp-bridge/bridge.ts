@@ -10,12 +10,28 @@ import {
   computeFileContentHash,
   computeTaskResourceHash,
   evaluateWritePolicy,
+  matchProtectedGovernancePath,
+  PROTECTED_GOVERNANCE_PATHS,
   readBridgeHolds,
   resolveHoldsPath,
   updateBridgeHold,
   withFileLock,
   type BridgeHoldRecord,
 } from "@/lib/mcp-bridge/governance"
+import {
+  clearRevokedAgentTokens,
+  defaultCapabilitiesForRole,
+  hasCapabilityForTool,
+  isAgentIdentityRevoked,
+  issueAgentIdentityToken,
+  revokeAgentToken,
+  verifyAgentIdentityToken,
+  type AgentCapability,
+  type AgentTokenRevocationTarget,
+  type BridgeToolCapabilityName,
+  type IssueAgentIdentityTokenInput,
+  type ScopedAgentIdentityClaims,
+} from "@/lib/mcp-bridge/identity"
 import {
   formatRejectionReason,
   REJECTION_REASON_OPTIONS,
@@ -29,11 +45,32 @@ import type {
   CourtBoardStatus,
 } from "@/lib/types"
 
+export {
+  clearRevokedAgentTokens,
+  defaultCapabilitiesForRole,
+  hasCapabilityForTool,
+  isAgentIdentityRevoked,
+  issueAgentIdentityToken,
+  matchProtectedGovernancePath,
+  PROTECTED_GOVERNANCE_PATHS,
+  revokeAgentToken,
+  verifyAgentIdentityToken,
+  type AgentCapability,
+  type AgentTokenRevocationTarget,
+  type BridgeToolCapabilityName,
+  type IssueAgentIdentityTokenInput,
+  type ScopedAgentIdentityClaims,
+}
+
 export type DcosBridgeErrorCode =
   | "AUTH_DENIED"
+  | "TOKEN_EXPIRED"
+  | "TOKEN_REVOKED"
+  | "CAPABILITY_FORBIDDEN"
   | "ROLE_FORBIDDEN"
   | "SELF_REVIEW_FORBIDDEN"
   | "PATH_FORBIDDEN"
+  | "GOVERNANCE_SELF_PROTECTION"
   | "INVALID_ARGUMENT"
   | "TASK_NOT_FOUND"
   | "TASK_NOT_CLAIMABLE"
@@ -63,6 +100,10 @@ export interface DcosBridgeConfig {
   escalateTools?: readonly string[]
   pinnedRole?: string
   pinnedActorId?: string
+  identitySigningSecret?: string
+  requireVerifiedIdentity?: boolean
+  sessionIdentityToken?: string
+  revocationsPath?: string
   now?: () => Date
 }
 
@@ -75,7 +116,17 @@ export interface ResolvedBridgeConfig {
   escalateTools?: readonly string[]
   pinnedRole?: string
   pinnedActorId?: string
+  identitySigningSecret?: string
+  requireVerifiedIdentity: boolean
+  sessionIdentityToken?: string
+  revocationsPath?: string
   now: () => Date
+}
+
+function parseEnvBoolean(raw: string | undefined): boolean {
+  if (!raw) return false
+  const normalized = raw.trim().toLowerCase()
+  return normalized === "true" || normalized === "1" || normalized === "yes"
 }
 
 export function resolveBridgeConfig(config: DcosBridgeConfig = {}): ResolvedBridgeConfig {
@@ -92,6 +143,14 @@ export function resolveBridgeConfig(config: DcosBridgeConfig = {}): ResolvedBrid
   const holdsPath = resolveHoldsPath(boardPath, config.holdsPath)
   const pinnedRole = (config.pinnedRole ?? process.env.DCOS_BRIDGE_PINNED_ROLE)?.trim() || undefined
   const pinnedActorId = (config.pinnedActorId ?? process.env.DCOS_BRIDGE_PINNED_ACTOR_ID)?.trim() || undefined
+  const identitySigningSecret =
+    (config.identitySigningSecret ?? process.env.DCOS_IDENTITY_SIGNING_SECRET)?.trim() || undefined
+  const requireVerifiedIdentity =
+    config.requireVerifiedIdentity ?? parseEnvBoolean(process.env.DCOS_REQUIRE_VERIFIED_IDENTITY)
+  const sessionIdentityToken =
+    (config.sessionIdentityToken ?? process.env.DCOS_AGENT_IDENTITY_TOKEN)?.trim() || undefined
+  const revocationsPath =
+    (config.revocationsPath ?? process.env.DCOS_IDENTITY_REVOCATIONS_PATH)?.trim() || undefined
   return {
     repoRoot,
     boardPath,
@@ -101,6 +160,10 @@ export function resolveBridgeConfig(config: DcosBridgeConfig = {}): ResolvedBrid
     escalateTools: config.escalateTools,
     pinnedRole,
     pinnedActorId,
+    identitySigningSecret,
+    requireVerifiedIdentity,
+    sessionIdentityToken,
+    revocationsPath,
     now: config.now ?? (() => new Date()),
   }
 }
@@ -114,6 +177,7 @@ const BACKUP_KEEP = 10
 export const EXECUTOR_ROLES = new Set(["executor", "gongbu", "works", "工部"])
 export const REVIEWER_ROLES = new Set(["yushitai", "reviewer", "censorate", "御史台"])
 const OTHER_ALLOWED_ROLES = new Set([
+  "ops",
   "chancellor",
   "zhongshu",
   "secretariat",
@@ -132,6 +196,15 @@ export interface ActorContext {
   role: string
   normalizedRole: string
   actorId: string
+  verifiedClaims?: ScopedAgentIdentityClaims
+}
+
+interface InternalExecutionContext {
+  bypassHold?: boolean
+  humanApprovedHold?: {
+    actor: { role: string; actorId: string }
+    verifiedIdentity?: { tokenId: string; instanceId: string }
+  }
 }
 
 function assertCleanString(value: unknown, fieldName: string, maxLen: number, code: DcosBridgeErrorCode): string {
@@ -179,6 +252,140 @@ export function assertActorContext(
     )
   }
   return { role, normalizedRole, actorId }
+}
+
+async function verifyBridgeActorContext(
+  input: { role?: unknown; actorId?: unknown; identityToken?: unknown },
+  resolved: ResolvedBridgeConfig,
+  requiredTool: BridgeToolCapabilityName,
+  internal?: InternalExecutionContext,
+): Promise<ActorContext> {
+  const actor = assertActorContext(input, resolved)
+
+  if (internal?.humanApprovedHold) {
+    const heldActor = internal.humanApprovedHold.actor
+    if (
+      actor.role.toLowerCase() !== heldActor.role.trim().toLowerCase() ||
+      actor.actorId.toLowerCase() !== heldActor.actorId.trim().toLowerCase()
+    ) {
+      throw new DcosBridgeError(
+        "AUTH_DENIED",
+        "Hold 放行执行时禁止篡改原始调用主体（role / actorId）。",
+      )
+    }
+    const revCheck = await isAgentIdentityRevoked(
+      {
+        tokenId: internal.humanApprovedHold.verifiedIdentity?.tokenId ?? "",
+        actorId: actor.actorId,
+      },
+      { revocationsPath: resolved.revocationsPath },
+    )
+    if (revCheck.revoked) {
+      throw new DcosBridgeError(
+        "TOKEN_REVOKED",
+        `原始调用主体凭据已被吊销（by=${revCheck.by}, actorId=${actor.actorId}），拒绝放行该 Hold 操作。`,
+      )
+    }
+    return actor
+  }
+
+  const suppliedToken =
+    input.identityToken !== undefined && input.identityToken !== null && input.identityToken !== ""
+      ? input.identityToken
+      : resolved.sessionIdentityToken
+
+  const strictMode =
+    resolved.requireVerifiedIdentity ||
+    Boolean(resolved.identitySigningSecret) ||
+    suppliedToken !== undefined
+
+  if (!strictMode) {
+    return actor
+  }
+
+  const verified = await verifyAgentIdentityToken(suppliedToken, {
+    signingSecret: resolved.identitySigningSecret ?? "",
+    expectedActorId: actor.actorId,
+    expectedRole: actor.role,
+    requiredTool,
+    now: resolved.now,
+    revocationsPath: resolved.revocationsPath,
+  })
+
+  if (!verified.ok) {
+    throw new DcosBridgeError(verified.reasonCode, verified.message)
+  }
+
+  return {
+    ...actor,
+    verifiedClaims: verified.claims,
+  }
+}
+
+/**
+ * Governance Self-Protection hard gate:
+ * Blocks any ordinary agent (`executor`, `reviewer`, `ops`, `strategist`, etc.) from modifying,
+ * overwriting, or redirecting Bridge writes onto protected governance files (`lib/mcp-bridge/**`,
+ * `SECURITY.md`, `.github/workflows/**`, `data/rules.json`, `data/principles.json`, etc.).
+ * Only an explicit call carrying `VERIFIED_BRIDGE_HUMAN_APPROVAL_PROOF` (backed by isolated
+ * `DCOS_HUMAN_SIGNOFF_TOKEN`) may pass this boundary.
+ */
+export function assertGovernanceSelfProtection(
+  candidatePath: string,
+  options: {
+    repoRoot: string
+    baseDir?: string
+    actor?: { role: string; actorId: string }
+    humanApproval?: VerifiedBridgeHumanApprovalAuth | null
+  },
+): void {
+  const match = matchProtectedGovernancePath(candidatePath, {
+    repoRoot: options.repoRoot,
+    baseDir: options.baseDir,
+  })
+  if (!match.protected) return
+
+  if (options.humanApproval && options.humanApproval.proof === VERIFIED_BRIDGE_HUMAN_APPROVAL_PROOF) {
+    return
+  }
+
+  const actorTag = options.actor ? `${options.actor.role}/${options.actor.actorId}` : "agent"
+  throw new DcosBridgeError(
+    "GOVERNANCE_SELF_PROTECTION",
+    `治理规则自保护硬拦截：主体「${actorTag}」无权修改或覆盖受保护治理资源「${match.normalizedRepoPath}」（命中规则 ${match.matchedPattern}）。普通 Agent 一律禁止自改治理内核或 CI 门禁。`,
+  )
+}
+
+export async function dcosGuardProtectedMutation(
+  input: {
+    role?: unknown
+    actorId?: unknown
+    identityToken?: unknown
+    targetPath?: unknown
+  },
+  config: DcosBridgeConfig = {},
+  humanApproval?: VerifiedBridgeHumanApprovalAuth | null,
+): Promise<{ decision: "allow"; normalizedTarget: string }> {
+  const resolved = resolveBridgeConfig(config)
+  const targetPath = assertCleanString(input.targetPath, "targetPath", 300, "INVALID_ARGUMENT")
+  const actor = humanApproval
+    ? undefined
+    : await verifyBridgeActorContext(input, resolved, "dcos_write_memory_inbox")
+  assertGovernanceSelfProtection(targetPath, {
+    repoRoot: resolved.repoRoot,
+    baseDir: resolved.memoryInboxDir,
+    actor,
+    humanApproval,
+  })
+  const resolvedCandidate = path.resolve(resolved.repoRoot, targetPath)
+  const relToRepo = path.relative(resolved.repoRoot, resolvedCandidate).replace(/\\/g, "/")
+  if (!relToRepo || relToRepo === ".." || relToRepo.startsWith("../") || path.isAbsolute(relToRepo)) {
+    throw new DcosBridgeError("PATH_FORBIDDEN", `目标路径越出仓库根目录，拒绝写入：${targetPath}`)
+  }
+  return {
+    decision: "allow",
+    normalizedTarget: relToRepo,
+  }
 }
 
 const SHA256_HEX_PATTERN = /^[a-f0-9]{64}$/i
@@ -274,6 +481,7 @@ export async function writeBoardItemsAtomic(
 export interface ListUnblockedTasksInput {
   role?: unknown
   actorId?: unknown
+  identityToken?: unknown
   projectId?: unknown
 }
 
@@ -298,7 +506,7 @@ export async function dcosListUnblockedTasks(
   config: DcosBridgeConfig = {},
 ): Promise<{ decision: "allow"; count: number; boardHash: string; tasks: UnblockedTaskSummary[] }> {
   const resolved = resolveBridgeConfig(config)
-  assertActorContext(input, resolved)
+  await verifyBridgeActorContext(input, resolved, "dcos_list_unblocked_tasks")
   const projectFilter =
     input.projectId !== undefined && input.projectId !== null && input.projectId !== ""
       ? assertCleanString(input.projectId, "projectId", MAX_TASK_ID_LENGTH, "INVALID_ARGUMENT")
@@ -332,6 +540,7 @@ export async function dcosListUnblockedTasks(
 export interface ClaimTaskInput {
   role?: unknown
   actorId?: unknown
+  identityToken?: unknown
   taskId?: unknown
   expectedResourceHash?: unknown
 }
@@ -351,10 +560,12 @@ export interface ClaimTaskResult {
 export async function dcosClaimTask(
   input: ClaimTaskInput,
   config: DcosBridgeConfig = {},
-  internal?: { bypassHold?: boolean },
+  internal?: InternalExecutionContext,
 ): Promise<ClaimTaskResult> {
   const resolved = resolveBridgeConfig(config)
-  const actor = assertActorContext(input, resolved)
+  const actor = await verifyBridgeActorContext(input, resolved, "dcos_claim_task", internal)
+  assertGovernanceSelfProtection(resolved.boardPath, { repoRoot: resolved.repoRoot, actor })
+  assertGovernanceSelfProtection(resolved.holdsPath, { repoRoot: resolved.repoRoot, actor })
   if (!EXECUTOR_ROLES.has(actor.normalizedRole)) {
     throw new DcosBridgeError(
       "ROLE_FORBIDDEN",
@@ -404,6 +615,14 @@ export async function dcosClaimTask(
           {
             toolName: "dcos_claim_task",
             actor: { role: actor.role, actorId: actor.actorId },
+            ...(actor.verifiedClaims
+              ? {
+                  verifiedIdentity: {
+                    tokenId: actor.verifiedClaims.tokenId,
+                    instanceId: actor.verifiedClaims.instanceId,
+                  },
+                }
+              : {}),
             args: { role: actor.role, actorId: actor.actorId, taskId },
             reason: policy.reason,
             resourceTarget: `court_board:${taskId}`,
@@ -458,6 +677,7 @@ export async function dcosClaimTask(
 export interface WriteMemoryInboxInput {
   role?: unknown
   actorId?: unknown
+  identityToken?: unknown
   fileName?: unknown
   targetPath?: unknown
   title?: unknown
@@ -539,16 +759,35 @@ function assertSafeInboxFileName(rawPath: string, inboxDir: string): string {
 export async function dcosWriteMemoryInbox(
   input: WriteMemoryInboxInput,
   config: DcosBridgeConfig = {},
-  internal?: { bypassHold?: boolean },
+  internal?: InternalExecutionContext,
 ): Promise<WriteMemoryInboxResult> {
   const resolved = resolveBridgeConfig(config)
-  const actor = assertActorContext(input, resolved)
+  const actor = await verifyBridgeActorContext(input, resolved, "dcos_write_memory_inbox", internal)
+  assertGovernanceSelfProtection(resolved.memoryInboxDir, { repoRoot: resolved.repoRoot, actor })
+  assertGovernanceSelfProtection(resolved.holdsPath, { repoRoot: resolved.repoRoot, actor })
 
-  // If caller explicitly supplied targetPath (e.g. attempting memory/approved/x.md), validate and fail-closed.
+  // If caller explicitly supplied targetPath (e.g. attempting memory/approved/x.md or protected governance files), validate and fail-closed.
   const rawName =
     input.targetPath !== undefined && input.targetPath !== null && input.targetPath !== ""
       ? assertCleanString(input.targetPath, "targetPath", 260, "PATH_FORBIDDEN")
       : assertCleanString(input.fileName, "fileName", 200, "INVALID_ARGUMENT")
+
+  // Enforce Governance Self-Protection BEFORE generic inbox filename checks so attempts to overwrite
+  // `SECURITY.md`, `lib/mcp-bridge/**`, `.github/workflows/**`, `data/rules.json`, etc. are explicitly flagged.
+  assertGovernanceSelfProtection(rawName, {
+    repoRoot: resolved.repoRoot,
+    baseDir: resolved.memoryInboxDir,
+    actor,
+    humanApproval: null,
+  })
+  if (typeof input.fileName === "string" && input.fileName.trim() !== "") {
+    assertGovernanceSelfProtection(input.fileName, {
+      repoRoot: resolved.repoRoot,
+      baseDir: resolved.memoryInboxDir,
+      actor,
+      humanApproval: null,
+    })
+  }
 
   const targetPath = assertSafeInboxFileName(rawName, resolved.memoryInboxDir)
   const content = assertCleanString(input.content, "content", MAX_CONTENT_LENGTH, "INVALID_ARGUMENT")
@@ -604,6 +843,14 @@ export async function dcosWriteMemoryInbox(
           {
             toolName: "dcos_write_memory_inbox",
             actor: { role: actor.role, actorId: actor.actorId },
+            ...(actor.verifiedClaims
+              ? {
+                  verifiedIdentity: {
+                    tokenId: actor.verifiedClaims.tokenId,
+                    instanceId: actor.verifiedClaims.instanceId,
+                  },
+                }
+              : {}),
             args: {
               role: actor.role,
               actorId: actor.actorId,
@@ -684,6 +931,7 @@ export async function dcosWriteMemoryInbox(
 export interface SubmitReviewInput {
   role?: unknown
   actorId?: unknown
+  identityToken?: unknown
   reviewerId?: unknown
   taskId?: unknown
   verdict?: unknown
@@ -840,10 +1088,12 @@ export interface SubmitReviewResult {
 export async function dcosSubmitReview(
   input: SubmitReviewInput,
   config: DcosBridgeConfig = {},
-  internal?: { bypassHold?: boolean },
+  internal?: InternalExecutionContext,
 ): Promise<SubmitReviewResult> {
   const resolved = resolveBridgeConfig(config)
-  const actor = assertActorContext(input, resolved)
+  const actor = await verifyBridgeActorContext(input, resolved, "dcos_submit_review", internal)
+  assertGovernanceSelfProtection(resolved.boardPath, { repoRoot: resolved.repoRoot, actor })
+  assertGovernanceSelfProtection(resolved.holdsPath, { repoRoot: resolved.repoRoot, actor })
   if (!REVIEWER_ROLES.has(actor.normalizedRole)) {
     throw new DcosBridgeError(
       "ROLE_FORBIDDEN",
@@ -943,6 +1193,14 @@ export async function dcosSubmitReview(
           {
             toolName: "dcos_submit_review",
             actor: { role: actor.role, actorId: actor.actorId },
+            ...(actor.verifiedClaims
+              ? {
+                  verifiedIdentity: {
+                    tokenId: actor.verifiedClaims.tokenId,
+                    instanceId: actor.verifiedClaims.instanceId,
+                  },
+                }
+              : {}),
             args: {
               role: actor.role,
               actorId: actor.actorId,
@@ -1075,22 +1333,43 @@ export async function resolveBridgeHold(
     throw new DcosBridgeError("INVALID_ARGUMENT", "patchedArgs 必须是 JSON 对象。")
   }
 
+  if (input.patchedArgs) {
+    const immutableHoldFields = ["role", "actorId", "reviewerId", "identityToken", "expectedResourceHash"]
+    const violatedFields = immutableHoldFields.filter((key) => key in input.patchedArgs!)
+    if (violatedFields.length > 0) {
+      throw new DcosBridgeError(
+        "AUTH_DENIED",
+        `Hold 改参越权拦截：禁止通过 patchedArgs 篡改不可变身份或版本哈希字段（${violatedFields.join(", ")}）。`,
+      )
+    }
+  }
+
   const mergedArgs: Record<string, unknown> = {
     ...targetHold.args,
     ...(input.patchedArgs ?? {}),
+    role: targetHold.actor.role,
+    actorId: targetHold.actor.actorId,
     expectedResourceHash: targetHold.expectedResourceHash ?? "NEW",
+  }
+
+  const internalCtx: InternalExecutionContext = {
+    bypassHold: true,
+    humanApprovedHold: {
+      actor: targetHold.actor,
+      verifiedIdentity: targetHold.verifiedIdentity,
+    },
   }
 
   let executionResult: unknown
   switch (targetHold.toolName) {
     case "dcos_claim_task":
-      executionResult = await dcosClaimTask(mergedArgs, config, { bypassHold: true })
+      executionResult = await dcosClaimTask(mergedArgs, config, internalCtx)
       break
     case "dcos_write_memory_inbox":
-      executionResult = await dcosWriteMemoryInbox(mergedArgs, config, { bypassHold: true })
+      executionResult = await dcosWriteMemoryInbox(mergedArgs, config, internalCtx)
       break
     case "dcos_submit_review":
-      executionResult = await dcosSubmitReview(mergedArgs, config, { bypassHold: true })
+      executionResult = await dcosSubmitReview(mergedArgs, config, internalCtx)
       break
     default:
       throw new DcosBridgeError("INVALID_ARGUMENT", `不支持的 Hold 工具：${String(targetHold.toolName)}`)

@@ -74,11 +74,18 @@ the Vitest suite:
 | **Hold queue `patchedArgs` policy re-check** | `tests/dcos-mcp-bridge.test.ts` | Escalates high-risk/overwrite calls into Hold without touching disk; re-runs full `deny` boundaries on `patchedArgs` (e.g. blocks `../approved/` path traversal with `PATH_FORBIDDEN`) and enforces `expectedResourceHash` CAS on release. |
 | **`.demo-data/` sandbox isolation** (`npm run demo`) | `tests/demo-mode-isolation.test.ts` | Refuses to seed into production `data/`; runs end-to-end Hold `patchedArgs` CAS release and human sign-off in an isolated workspace while keeping `data/court_board.json` byte-for-byte untouched. |
 | **Operator cookie & forwarded-header hardening** | `tests/dcos-operator-auth.test.ts` | Enforces `Origin` header validation on cookie auth (ignoring spoofable `Sec-Fetch-Site`) and refuses forged `X-Forwarded-For` / `X-Forwarded-Host` localhost headers. |
+| **L2 adversarial governance conformance (6 invariants)** | `tests/conformance/governance-conformance.test.ts` | End-to-end adversarial suite covering HMAC-SHA256 scoped agent identity (forged/unsigned/role-spoofed self-review, expired & revoked tokens), CAS drift conflict, Hold replay & `patchedArgs` escalation, Governance Self-Protection (`lib/mcp-bridge/**`, `SECURITY.md`, `.github/workflows/**`, `data/rules.json`, `data/principles.json`), and human sign-off impersonation. |
 
-Run all core security invariant tests in one command:
+Run the standalone L2 adversarial conformance suite:
 
 ```bash
-npx vitest run tests/file-lock-multiprocess.test.ts tests/dcos-mcp-bridge.test.ts tests/collab-board.test.ts tests/demo-mode-isolation.test.ts tests/court-board-completion-authority.test.ts tests/court-board-store.test.ts tests/dcos-operator-auth.test.ts
+npm run test:conformance
+```
+
+Or run all core security invariant tests together:
+
+```bash
+npx vitest run tests/conformance/governance-conformance.test.ts tests/file-lock-multiprocess.test.ts tests/dcos-mcp-bridge.test.ts tests/collab-board.test.ts tests/demo-mode-isolation.test.ts tests/court-board-completion-authority.test.ts tests/court-board-store.test.ts tests/dcos-operator-auth.test.ts
 ```
 
 ## Reporting a vulnerability

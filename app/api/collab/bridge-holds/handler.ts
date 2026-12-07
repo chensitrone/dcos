@@ -98,9 +98,13 @@ export function createBridgeHoldsPostHandler(config: DcosBridgeConfig = {}) {
                 error.code === "TASK_NOT_CLAIMABLE"
               ? 409
               : error.code === "AUTH_DENIED" ||
+                  error.code === "TOKEN_EXPIRED" ||
+                  error.code === "TOKEN_REVOKED" ||
+                  error.code === "CAPABILITY_FORBIDDEN" ||
                   error.code === "ROLE_FORBIDDEN" ||
                   error.code === "SELF_REVIEW_FORBIDDEN" ||
                   error.code === "PATH_FORBIDDEN" ||
+                  error.code === "GOVERNANCE_SELF_PROTECTION" ||
                   error.code === "HUMAN_APPROVAL_REQUIRED"
                 ? 403
                 : 400

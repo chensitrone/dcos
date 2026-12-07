@@ -22,6 +22,10 @@ export interface BridgeHoldRecord {
     role: string
     actorId: string
   }
+  verifiedIdentity?: {
+    tokenId: string
+    instanceId: string
+  }
   args: Record<string, unknown>
   patchedArgs?: Record<string, unknown>
   reason: string
@@ -567,6 +571,136 @@ export function parseEscalateTools(explicit?: readonly string[]): Set<string> {
       .map((item) => item.trim())
       .filter(Boolean),
   )
+}
+
+export const PROTECTED_GOVERNANCE_PATHS = [
+  "lib/mcp-bridge/**",
+  "lib/dcos-operator-auth.ts",
+  "lib/dcos-api-auth.ts",
+  "lib/court-board-state.ts",
+  "SECURITY.md",
+  "ROADMAP.md",
+  "AGENTS.md",
+  "CLAUDE.md",
+  ".github/workflows/**",
+  "data/rules.json",
+  "data/principles.json",
+  "data/officials.json",
+  "tests/conformance/**",
+  ".env",
+  ".env.*",
+] as const
+
+export interface GovernanceSelfProtectionMatch {
+  protected: boolean
+  matchedPattern?: (typeof PROTECTED_GOVERNANCE_PATHS)[number]
+  normalizedRepoPath?: string
+}
+
+function matchesRepoRelativeGovernancePattern(
+  normalizedLowerRelPath: string,
+): (typeof PROTECTED_GOVERNANCE_PATHS)[number] | undefined {
+  if (!normalizedLowerRelPath || normalizedLowerRelPath.startsWith("../") || normalizedLowerRelPath === "..") {
+    return undefined
+  }
+  if (normalizedLowerRelPath === "lib/mcp-bridge" || normalizedLowerRelPath.startsWith("lib/mcp-bridge/")) {
+    return "lib/mcp-bridge/**"
+  }
+  if (normalizedLowerRelPath === "lib/dcos-operator-auth.ts") {
+    return "lib/dcos-operator-auth.ts"
+  }
+  if (normalizedLowerRelPath === "lib/dcos-api-auth.ts") {
+    return "lib/dcos-api-auth.ts"
+  }
+  if (normalizedLowerRelPath === "lib/court-board-state.ts") {
+    return "lib/court-board-state.ts"
+  }
+  if (normalizedLowerRelPath === "security.md") {
+    return "SECURITY.md"
+  }
+  if (normalizedLowerRelPath === "roadmap.md") {
+    return "ROADMAP.md"
+  }
+  if (normalizedLowerRelPath === "agents.md") {
+    return "AGENTS.md"
+  }
+  if (normalizedLowerRelPath === "claude.md") {
+    return "CLAUDE.md"
+  }
+  if (normalizedLowerRelPath === ".github/workflows" || normalizedLowerRelPath.startsWith(".github/workflows/")) {
+    return ".github/workflows/**"
+  }
+  if (normalizedLowerRelPath === "data/rules.json") {
+    return "data/rules.json"
+  }
+  if (normalizedLowerRelPath === "data/principles.json") {
+    return "data/principles.json"
+  }
+  if (normalizedLowerRelPath === "data/officials.json") {
+    return "data/officials.json"
+  }
+  if (normalizedLowerRelPath === "tests/conformance" || normalizedLowerRelPath.startsWith("tests/conformance/")) {
+    return "tests/conformance/**"
+  }
+  const baseName = normalizedLowerRelPath.split("/").at(-1) ?? ""
+  if (normalizedLowerRelPath === ".env" || baseName === ".env") {
+    return ".env"
+  }
+  if (normalizedLowerRelPath.startsWith(".env.") || baseName.startsWith(".env.")) {
+    return ".env.*"
+  }
+  return undefined
+}
+
+/**
+ * Checks whether a candidate path (direct repo-relative, absolute, or `..` traversal from `baseDir`)
+ * resolves to a protected DCOS governance rule, auth boundary, CI workflow, or conformance file.
+ */
+export function matchProtectedGovernancePath(
+  candidatePath: string,
+  options?: { repoRoot?: string; baseDir?: string },
+): GovernanceSelfProtectionMatch {
+  const trimmed = candidatePath.trim()
+  if (!trimmed) return { protected: false }
+
+  const repoRoot = path.resolve(options?.repoRoot ?? process.cwd())
+  const rootsToCheck = [repoRoot]
+  if (options?.baseDir) {
+    rootsToCheck.push(path.resolve(options.baseDir))
+  }
+
+  // Also check raw slash-normalized string (and leading `../` traversal stripped) when caller
+  // passes relative or upward-traversal paths like `.github/workflows/ci.yml` or `../../data/rules.json`.
+  const directCleaned = trimmed
+    .replace(/\\/g, "/")
+    .replace(/^(?:\.\/)+/, "")
+    .replace(/\/+/g, "/")
+    .replace(/\/$/, "")
+  for (const candidate of [directCleaned, directCleaned.replace(/^(?:\.\.\/)+/, "")]) {
+    const directMatch = matchesRepoRelativeGovernancePattern(candidate.toLowerCase())
+    if (directMatch) {
+      return {
+        protected: true,
+        matchedPattern: directMatch,
+        normalizedRepoPath: candidate,
+      }
+    }
+  }
+
+  for (const base of rootsToCheck) {
+    const resolvedCandidate = path.resolve(base, trimmed)
+    const relToRepo = path.relative(repoRoot, resolvedCandidate).replace(/\\/g, "/")
+    const matched = matchesRepoRelativeGovernancePattern(relToRepo.toLowerCase())
+    if (matched) {
+      return {
+        protected: true,
+        matchedPattern: matched,
+        normalizedRepoPath: relToRepo,
+      }
+    }
+  }
+
+  return { protected: false }
 }
 
 export interface WritePolicyEvaluationInput {
