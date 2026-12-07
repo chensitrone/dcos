@@ -10,6 +10,7 @@ vi.mock("server-only", () => ({}))
 
 import { createBridgeHoldsPostHandler } from "@/app/api/collab/bridge-holds/handler"
 import { createCollabSignoffPostHandler } from "@/app/api/collab/signoff/handler"
+import { createFinalizeHandler } from "@/app/api/court-board/finalize/handler"
 import { createCourtBoardPostHandler } from "@/app/api/court-board/handler"
 import { createCourtBoardStore } from "@/lib/court-board-store"
 import {
@@ -22,11 +23,13 @@ import {
   dcosWriteMemoryInbox,
   issueAgentIdentityToken,
   resolveBridgeHold,
-  revokeAgentInstance,
   revokeAgentToken,
   VERIFIED_BRIDGE_HUMAN_APPROVAL_PROOF,
 } from "@/lib/mcp-bridge/bridge"
 import { handleJsonRpcMessage, startStdioMcpServer } from "@/lib/mcp-bridge/stdio-server"
+import { createReviewAuthorityService } from "@/lib/review-authority/apply"
+import { ReviewVerdictStore } from "@/lib/review-authority/store"
+import { EVIDENCE_DIGEST_MISMATCH, REVIEW_VERDICT_REQUIRED } from "@/lib/review-authority/types"
 import type { CourtBoardItem } from "@/lib/types"
 
 const TSX_CLI_PATH = path.resolve(process.cwd(), "node_modules", "tsx", "dist", "cli.mjs")
@@ -118,7 +121,7 @@ afterEach(async () => {
   }
 })
 
-describe("DCOS L2 Agent Governance Conformance Suite (12 Adversarial Invariants)", () => {
+describe("DCOS L2 Agent Governance Conformance Suite (13 Adversarial Invariants)", () => {
   it("1. [Forged Identity & Self-Review] blocks unsigned calls, tampered HMAC tokens, role escalation, and executor self-approval", async () => {
     const ws = await createConformanceWorkspace([
       makeBoardItem({
@@ -1757,4 +1760,182 @@ describe("DCOS L2 Agent Governance Conformance Suite (12 Adversarial Invariants)
     },
     30_000,
   )
+
+  it("13. [Dual-Channel Finalization Cross-Privilege Rejection] blocks operator DCOS_WRITE_TOKEN on /api/collab/signoff and blocks /api/court-board/finalize without valid durable approve verdict & matching evidenceDigest", async () => {
+    const needsHumanItem = makeBoardItem({
+      id: "CONF-DUAL-HUMAN",
+      status: "needs_human",
+      claimedBy: "exec-worker-1",
+      lastReview: {
+        verdict: "PASS",
+        reasonCodes: [],
+        findings: [],
+        reviewerId: "codex-yushitai",
+        reviewedAt: "2026-12-07T08:30:00+08:00",
+        requiresHumanConfirmation: true,
+      },
+    })
+    const reviewPendingItem = makeBoardItem({
+      id: "CONF-DUAL-FINALIZE",
+      status: "review_pending",
+      claimedBy: "exec-worker-1",
+    })
+    const ws = await createConformanceWorkspace([needsHumanItem, reviewPendingItem])
+    const store = createCourtBoardStore({
+      filePath: ws.boardPath,
+      backupDir: path.join(ws.root, "backups"),
+    })
+    const verdictsRoot = path.join(ws.root, "review_verdicts")
+    const verdictStore = new ReviewVerdictStore(verdictsRoot)
+    const authority = createReviewAuthorityService({ verdicts: verdictStore, now: () => BASE_NOW })
+
+    const signoffPost = createCollabSignoffPostHandler(store)
+    const publicBoardPost = createCourtBoardPostHandler(store)
+    const finalizePost = createFinalizeHandler({ authority, verdictsRoot })
+
+    vi.stubEnv("DCOS_ALLOW_JSON_WRITE", "true")
+    vi.stubEnv("DCOS_WRITE_TOKEN", "dual-operator-write-token")
+    vi.stubEnv("DCOS_API_KEY", "dual-api-key")
+    vi.stubEnv("DCOS_HUMAN_SIGNOFF_TOKEN", "dual-isolated-human-signoff-token")
+
+    // 13A: Ordinary operator credential (`DCOS_WRITE_TOKEN`) cannot cross into human sign-off channel
+    const operatorOnSignoff = await signoffPost(
+      new NextRequest("http://localhost:3000/api/collab/signoff", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "http://localhost:3000",
+          "x-dcos-token": "dual-operator-write-token",
+        },
+        body: JSON.stringify({ taskId: "CONF-DUAL-HUMAN", action: "approve_done" }),
+      }),
+    )
+    expect(operatorOnSignoff.status).toBe(403)
+    expect(await operatorOnSignoff.json()).toMatchObject({ code: "HUMAN_SIGNOFF_FORBIDDEN" })
+
+    const operatorNeedsHumanDone = await publicBoardPost(
+      new NextRequest("http://localhost:3000/api/court-board", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "http://localhost:3000",
+          "x-dcos-token": "dual-operator-write-token",
+        },
+        body: JSON.stringify({ ...needsHumanItem, status: "done" }),
+      }),
+    )
+    expect(operatorNeedsHumanDone.status).toBe(400)
+
+    // 13B: `/api/court-board/finalize` rejects missing/nonexistent durable verdictId -> 403 REVIEW_VERDICT_REQUIRED
+    const digestA = "a".repeat(64)
+    const digestB = "b".repeat(64)
+    const makeFinalizeReq = (body: Record<string, unknown>) =>
+      new NextRequest("http://localhost:3000/api/court-board/finalize", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "http://localhost:3000",
+          "x-dcos-token": "dual-operator-write-token",
+        },
+        body: JSON.stringify(body),
+      })
+
+    const missingVerdictRes = await finalizePost(
+      makeFinalizeReq({
+        taskId: "CONF-DUAL-FINALIZE",
+        verdictId: "verdict-does-not-exist",
+        currentEvidenceDigest: digestA,
+      }),
+    )
+    expect(missingVerdictRes.status).toBe(403)
+    expect(await missingVerdictRes.json()).toMatchObject({ code: REVIEW_VERDICT_REQUIRED })
+
+    // Record durable `approve`, `reject`, and `needs_human` verdicts in isolated temp ReviewVerdictStore
+    const approveRec = await authority.recordVerdict({
+      role: "reviewer",
+      ticketId: "CONF-DUAL-FINALIZE",
+      executionId: "exec-run-1",
+      operationId: "op-1",
+      evidenceDigest: digestA,
+      decision: "approve",
+      reviewerId: "codex-reviewer-1",
+      reviewerRuntimeId: "rt-reviewer",
+    })
+    expect(approveRec.kind).toBe("verdict_recorded")
+    if (approveRec.kind !== "verdict_recorded") return
+
+    const rejectRec = await authority.recordVerdict({
+      role: "reviewer",
+      ticketId: "CONF-DUAL-FINALIZE",
+      executionId: "exec-run-2",
+      operationId: "op-2",
+      evidenceDigest: digestA,
+      decision: "reject",
+      reviewerId: "codex-reviewer-1",
+      reviewerRuntimeId: "rt-reviewer",
+    })
+    expect(rejectRec.kind).toBe("verdict_recorded")
+    if (rejectRec.kind !== "verdict_recorded") return
+
+    const needsHumanRec = await authority.recordVerdict({
+      role: "reviewer",
+      ticketId: "CONF-DUAL-FINALIZE",
+      executionId: "exec-run-3",
+      operationId: "op-3",
+      evidenceDigest: digestA,
+      decision: "needs_human",
+      reviewerId: "codex-reviewer-1",
+      reviewerRuntimeId: "rt-reviewer",
+    })
+    expect(needsHumanRec.kind).toBe("verdict_recorded")
+    if (needsHumanRec.kind !== "verdict_recorded") return
+
+    // 13C: `/api/court-board/finalize` rejects mismatched evidenceDigest -> 409 EVIDENCE_DIGEST_MISMATCH
+    const digestMismatchRes = await finalizePost(
+      makeFinalizeReq({
+        taskId: "CONF-DUAL-FINALIZE",
+        verdictId: approveRec.verdict.verdictId,
+        currentEvidenceDigest: digestB,
+      }),
+    )
+    expect(digestMismatchRes.status).toBe(409)
+    expect(await digestMismatchRes.json()).toMatchObject({ code: EVIDENCE_DIGEST_MISMATCH })
+
+    // 13D: `/api/court-board/finalize` rejects non-`approve` verdicts (`reject` and `needs_human`) -> 403 REVIEW_NOT_APPROVE
+    const rejectVerdictRes = await finalizePost(
+      makeFinalizeReq({
+        taskId: "CONF-DUAL-FINALIZE",
+        verdictId: rejectRec.verdict.verdictId,
+        currentEvidenceDigest: digestA,
+      }),
+    )
+    expect(rejectVerdictRes.status).toBe(403)
+    expect(await rejectVerdictRes.json()).toMatchObject({ code: "REVIEW_NOT_APPROVE" })
+
+    const needsHumanVerdictRes = await finalizePost(
+      makeFinalizeReq({
+        taskId: "CONF-DUAL-FINALIZE",
+        verdictId: needsHumanRec.verdict.verdictId,
+        currentEvidenceDigest: digestA,
+      }),
+    )
+    expect(needsHumanVerdictRes.status).toBe(403)
+    expect(await needsHumanVerdictRes.json()).toMatchObject({ code: "REVIEW_NOT_APPROVE" })
+
+    // 13E: `/api/court-board/finalize` rejects cross-ticket verdict reuse (`CONF-DUAL-HUMAN` using `CONF-DUAL-FINALIZE`'s verdict) -> 409 FINALIZE_TICKET_MISMATCH
+    const crossTicketRes = await finalizePost(
+      makeFinalizeReq({
+        taskId: "CONF-DUAL-HUMAN",
+        verdictId: approveRec.verdict.verdictId,
+        currentEvidenceDigest: digestA,
+      }),
+    )
+    expect(crossTicketRes.status).toBe(409)
+    expect(await crossTicketRes.json()).toMatchObject({ code: "FINALIZE_TICKET_MISMATCH" })
+
+    // Both board items must remain untouched (`needs_human` and `review_pending`)
+    const itemsAfter = await store.read()
+    expect(itemsAfter.find((i) => i.id === "CONF-DUAL-HUMAN")?.status).toBe("needs_human")
+    expect(itemsAfter.find((i) => i.id === "CONF-DUAL-FINALIZE")?.status).toBe("review_pending")
+  })
 })

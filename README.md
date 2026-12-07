@@ -88,7 +88,7 @@ npm start
 
 ## Verification & Conformance / 安全一致性核验
 
-Run the standalone L2 adversarial governance conformance suite (12 invariants: forged self-review, expired/revoked tokens, CAS drift, Hold replay/`patchedArgs` escalation, Bridge-level governance self-protection, human sign-off isolation, production non-downgrade & missing-secret fail-closed, multi-instance & cross-process revocation, revocation-store fault fail-closed, and least-privilege capability scoping) in one command:
+Run the standalone L2 adversarial governance conformance suite (`v0.2.1-alpha`, 13 invariants: forged self-review, expired/revoked tokens, CAS drift, Hold replay/`patchedArgs` escalation, Bridge-level governance self-protection, human sign-off isolation, production non-downgrade & missing-secret fail-closed, multi-instance & cross-process revocation, revocation-store fault fail-closed, least-privilege capability scoping, and `finalize`/`signoff` dual-channel cross-privilege rejection) in one command:
 
 ```bash
 npm run test:conformance
