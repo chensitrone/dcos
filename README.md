@@ -77,10 +77,21 @@ npm start
 
 ---
 
+## Verification & Conformance / 安全一致性核验
+
+Run the standalone L2 adversarial governance conformance suite (forged self-review, expired/revoked tokens, CAS drift, Hold replay/`patchedArgs` escalation, governance self-protection, and human sign-off isolation) in one command:
+
+```bash
+npm run test:conformance
+```
+
+---
+
 ## Ecosystem / 生态联动
 
 - Standalone MCP governance module: **[agent-governance-mcp](https://github.com/chensitrone/agent-governance-mcp)**
-- Architecture & FDE design notes: see `docs/ARCHITECTURE_FDE.md`
+- Architecture & FDE design notes: see [`docs/ARCHITECTURE_FDE.md`](./docs/ARCHITECTURE_FDE.md)
+- Technical roadmap (L1–L4): see [`ROADMAP.md`](./ROADMAP.md)
 
 ---
 

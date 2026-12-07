@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
+    "test:conformance": "vitest run tests/conformance/governance-conformance.test.ts",
     "test:auth-ui-write": "playwright test --config playwright.config.ts",
     "test:watch": "vitest",
     "demo": "node scripts/seed-demo.mjs --start",
