@@ -1,0 +1,11 @@
+{
+  "name": "@dcos/external-governance-bridge-reference-adapter",
+  "version": "1.0.0-rc.1",
+  "private": true,
+  "type": "module",
+  "description": "Minimal protocol verifier and reference adapter for DCOS External Governance Bridge v1.0-rc1",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run --config vitest.config.ts"
+  }
+}
