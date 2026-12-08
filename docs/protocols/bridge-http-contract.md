@@ -235,6 +235,8 @@ Signed with `Control-to-Target` KeyRing (with empty body `""`).
 | `403` | `ERR_AUDIENCE_MISMATCH` | `release.audience` does not match adapter `audience` |
 | `403` | `ERR_SYSTEM_MISMATCH` | `release.system_id` does not match adapter `system_id` |
 | `409` | `ERR_NONCE_REPLAY` | Exact `X-DCOS-Nonce` already seen (anti-replay rejection) |
+| `409` | `ERR_RELEASE_ID_CONFLICT` | Same `release_id` submitted with mismatched `proposal_id`, `action_digest`, `system_id`, `audience`, `target_resource`, or `hold_id` |
+| `409` | `ERR_PROPOSAL_RELEASE_CONFLICT` | Different `release_id` attempting to bind to an already-accepted `proposal_id` |
 | `410` | `ERR_RELEASE_EXPIRED` | Current time is past `release.expires_at` |
 | `422` | `ERR_ACTION_DIGEST_MISMATCH` | Recomputed canonical `action_digest` does not match `release.action_digest` |
 | `404` | `ERR_RELEASE_NOT_FOUND` | Reconciliation query for an unknown `release_id` |

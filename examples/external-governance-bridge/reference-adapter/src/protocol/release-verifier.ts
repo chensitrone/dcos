@@ -1,6 +1,5 @@
 import { computeActionDigest } from "./canonicalize"
 import { constantTimeHexEqual, KeyRing, verifyRequestSignature } from "./signature"
-import type { IdempotencyStore } from "../idempotency/store"
 
 export interface PreconditionSpec {
   type: string
@@ -37,6 +36,7 @@ export type ReleaseState =
   | "EXECUTED"
   | "EXEC_FAILED"
   | "STALE_REJECTED"
+  | "RECONCILIATION_REQUIRED"
 
 export interface ExecutionEvidence {
   execution_count: number
@@ -51,12 +51,22 @@ export interface ExecutionEvidence {
   }
 }
 
+export interface ExecutionLedgerEntry {
+  release_id: string
+  proposal_id: string
+  hold_id: string | null
+  system_id: string
+  action_digest: string
+  executed_at: string
+  evidence: ExecutionEvidence
+}
+
 export interface ReceiptPayload {
   release_id: string
   proposal_id: string
   hold_id: string | null
   system_id: string
-  state: Exclude<ReleaseState, "RELEASED">
+  state: Exclude<ReleaseState, "RELEASED" | "RECONCILIATION_REQUIRED">
   action_digest: string
   executed_at: string
   error_code: string | null
@@ -76,6 +86,8 @@ export interface ReleaseRecord {
   state: ReleaseState
   accepted_at: string
   updated_at: string
+  reconciliation_required?: boolean
+  recovered_from_crash?: boolean
   receipt?: ReceiptPayload
 }
 
@@ -93,7 +105,6 @@ export type ReleaseVerificationResult =
         | "ERR_INVALID_PAYLOAD"
         | "ERR_INVALID_SIGNATURE"
         | "ERR_TIMESTAMP_SKEW"
-        | "ERR_NONCE_REPLAY"
         | "ERR_RELEASE_EXPIRED"
         | "ERR_AUDIENCE_MISMATCH"
         | "ERR_SYSTEM_MISMATCH"
@@ -121,9 +132,13 @@ function isReleasePayload(value: unknown): value is ReleasePayload {
   )
 }
 
-export async function verifyReleaseRequest(params: {
+/**
+ * Pure cryptographic and envelope validation for a Release request.
+ * Does NOT mutate nonces.json or releases.json; callers must commit both
+ * atomically via IdempotencyStore.acceptReleaseWithNonce().
+ */
+export function verifyReleaseRequest(params: {
   keyRing: KeyRing
-  store: IdempotencyStore
   expectedSystemId: string
   expectedAudience: string
   method: string
@@ -132,7 +147,7 @@ export async function verifyReleaseRequest(params: {
   headers: Record<string, string | string[] | undefined>
   nowMs?: number
   maxClockSkewMs?: number
-}): Promise<ReleaseVerificationResult> {
+}): ReleaseVerificationResult {
   const nowMs = params.nowMs ?? Date.now()
 
   // 1. Verify HMAC signature, KeyRing status, and timestamp window
@@ -180,21 +195,7 @@ export async function verifyReleaseRequest(params: {
     }
   }
 
-  // 4. Enforce strict anti-replay on Nonce BEFORE accepting or mutating state
-  const nonceRecorded = await params.store.recordNonce(sig.nonce, {
-    recordedAt: new Date(nowMs).toISOString(),
-    releaseId: parsed.release_id,
-  })
-  if (!nonceRecorded) {
-    return {
-      ok: false,
-      statusCode: 409,
-      errorCode: "ERR_NONCE_REPLAY",
-      message: `Duplicate X-DCOS-Nonce rejected: ${sig.nonce}`,
-    }
-  }
-
-  // 5. Check Release expiration
+  // 4. Check Release expiration
   const expiresAtMs = Date.parse(parsed.expires_at)
   if (!Number.isFinite(expiresAtMs) || nowMs > expiresAtMs) {
     return {
@@ -205,7 +206,7 @@ export async function verifyReleaseRequest(params: {
     }
   }
 
-  // 6. Enforce audience & system_id strong bindings
+  // 5. Enforce audience & system_id strong bindings
   if (parsed.audience !== params.expectedAudience) {
     return {
       ok: false,
@@ -223,7 +224,7 @@ export async function verifyReleaseRequest(params: {
     }
   }
 
-  // 7. Recompute canonical action_digest and compare in constant time
+  // 6. Recompute canonical action_digest and compare in constant time
   const recomputedDigest = computeActionDigest(parsed.action)
   if (!constantTimeHexEqual(recomputedDigest, parsed.action_digest)) {
     return {
