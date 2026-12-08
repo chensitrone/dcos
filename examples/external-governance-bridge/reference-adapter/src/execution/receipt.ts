@@ -8,7 +8,7 @@ import { KeyRing, signRequest } from "../protocol/signature"
 
 export function buildReceipt(params: {
   release: ReleasePayload
-  state: Exclude<ReleaseState, "RELEASED">
+  state: Exclude<ReleaseState, "RELEASED" | "RECONCILIATION_REQUIRED">
   evidence: ExecutionEvidence
   errorCode?: string | null
   errorMessage?: string | null

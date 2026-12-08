@@ -11,7 +11,7 @@ import {
 import { PreconditionRegistry, type ServiceStatus } from "./preconditions/registry"
 import { checkFileSha256Precondition } from "./preconditions/file-sha256"
 import { checkServiceHealthPrecondition } from "./preconditions/service-health"
-import { SandboxExecutor, SideEffectTracker } from "./execution/executor"
+import { SandboxExecutor, SideEffectTracker, StalePreconditionError } from "./execution/executor"
 import { buildReceipt, ReceiptReporter } from "./execution/receipt"
 
 export interface ReferenceAdapterConfig {
@@ -25,6 +25,13 @@ export interface ReferenceAdapterConfig {
   receiptMaxRetries?: number
   receiptBaseDelayMs?: number
   isReceiptOutboundBlocked?: () => boolean
+  /**
+   * Optional test fault hook: if true, aborts the worker immediately after
+   * executing the side effect and writing the execution evidence ledger,
+   * before updating releases.json to EXECUTED or sending the receipt.
+   */
+  simulateCrashAfterExecution?: () => boolean
+  staleRecoveryThresholdMs?: number
   nowMs?: () => number
   maxClockSkewMs?: number
 }
@@ -64,12 +71,14 @@ export class ReferenceAdapterServer {
   private readonly receiptReporter: ReceiptReporter
   private readonly server: Server
   private readonly pendingJobs = new Set<Promise<void>>()
+  private readonly staleRecoveryThresholdMs: number
   private baseUrlValue = ""
 
   constructor(private readonly config: ReferenceAdapterConfig) {
     this.store = config.store
     this.tracker = new SideEffectTracker()
     this.serviceStates = config.serviceStates ?? new Map<string, ServiceStatus>()
+    this.staleRecoveryThresholdMs = config.staleRecoveryThresholdMs ?? 30_000
     this.preconditions = new PreconditionRegistry()
     this.preconditions.register("file_sha256", checkFileSha256Precondition)
     this.preconditions.register("service_health", checkServiceHealthPrecondition)
@@ -99,7 +108,18 @@ export class ReferenceAdapterServer {
     return `${this.baseUrlValue}/receipts`
   }
 
+  async recoverStaleInFlight(): Promise<ReleaseRecord[]> {
+    const nowMs = this.config.nowMs ? this.config.nowMs() : Date.now()
+    return this.store.recoverStaleReleases({
+      nowMs,
+      staleThresholdMs: this.staleRecoveryThresholdMs,
+    })
+  }
+
   async start(): Promise<string> {
+    // Perform crash recovery scan before accepting traffic
+    await this.recoverStaleInFlight()
+
     await new Promise<void>((resolve, reject) => {
       this.server.once("error", reject)
       this.server.listen(0, "127.0.0.1", () => {
@@ -170,21 +190,64 @@ export class ReferenceAdapterServer {
         }))
         await this.receiptReporter.report(release.receipt_url, executingReceipt)
 
-        // 3. Execute sandbox side effect once
+        // 3. Execute sandbox side effect once (with tightened pre-write file_sha256 re-check)
         const evidence = await this.executor.execute(release)
+        const executedAt = new Date().toISOString()
+
+        // 4. Persist durable execution evidence ledger immediately after side effect
+        await this.store.recordExecutionEvidence({
+          release_id: release.release_id,
+          proposal_id: release.proposal_id,
+          hold_id: release.hold_id,
+          system_id: release.system_id,
+          action_digest: release.action_digest,
+          executed_at: executedAt,
+          evidence,
+        })
+
+        // Optional crash-simulation hook for CT-12: crash after execution & evidence write, before release finalization/receipt
+        if (this.config.simulateCrashAfterExecution?.()) {
+          return
+        }
+
         const doneReceipt = buildReceipt({
           release,
           state: "EXECUTED",
+          executedAt,
           evidence,
         })
         await this.store.updateRelease(release.release_id, (curr) => ({
           ...curr,
           state: "EXECUTED",
-          updated_at: new Date().toISOString(),
+          updated_at: executedAt,
           receipt: doneReceipt,
         }))
         await this.receiptReporter.report(release.receipt_url, doneReceipt)
       } catch (err) {
+        if (err instanceof StalePreconditionError) {
+          const receipt = buildReceipt({
+            release,
+            state: "STALE_REJECTED",
+            errorCode: "ERR_PRECONDITION_FAILED",
+            errorMessage: err.reason,
+            evidence: {
+              execution_count: 0,
+              failed_precondition: {
+                type: err.failedType,
+                reason: err.reason,
+              },
+            },
+          })
+          await this.store.updateRelease(release.release_id, (curr) => ({
+            ...curr,
+            state: "STALE_REJECTED",
+            updated_at: new Date().toISOString(),
+            receipt,
+          }))
+          await this.receiptReporter.report(release.receipt_url, receipt)
+          return
+        }
+
         const failedReceipt = buildReceipt({
           release,
           state: "EXEC_FAILED",
@@ -217,9 +280,8 @@ export class ReferenceAdapterServer {
     if (method === "POST" && url.pathname === "/release") {
       const rawBody = await readBody(req)
       const nowMs = this.config.nowMs ? this.config.nowMs() : Date.now()
-      const verified = await verifyReleaseRequest({
+      const verified = verifyReleaseRequest({
         keyRing: this.config.controlToTargetKeyRing,
-        store: this.store,
         expectedSystemId: this.config.systemId,
         expectedAudience: this.config.audience,
         method,
@@ -239,7 +301,7 @@ export class ReferenceAdapterServer {
         return
       }
 
-      const { release } = verified
+      const { release, nonce } = verified
       const nowIso = new Date(nowMs).toISOString()
       const initialRecord: ReleaseRecord = {
         release_id: release.release_id,
@@ -255,14 +317,51 @@ export class ReferenceAdapterServer {
         updated_at: nowIso,
       }
 
-      const { created, record } = await this.store.acceptRelease(initialRecord)
-      if (!created) {
+      // Single atomic lock-protected Nonce + Authorization Conflict + Release Accept
+      const outcome = await this.store.acceptReleaseWithNonce(
+        nonce,
+        { recordedAt: nowIso, releaseId: release.release_id },
+        initialRecord,
+      )
+
+      if (outcome.kind === "nonce_replay") {
+        sendJson(res, 409, {
+          accepted: false,
+          error_code: "ERR_NONCE_REPLAY",
+          message: `Duplicate X-DCOS-Nonce rejected: ${nonce}`,
+        })
+        return
+      }
+
+      if (outcome.kind === "release_conflict") {
+        sendJson(res, 409, {
+          accepted: false,
+          error_code: "ERR_RELEASE_ID_CONFLICT",
+          mismatched_fields: outcome.mismatchedFields,
+          message: `Release ${release.release_id} conflicts with existing authorization on: ${outcome.mismatchedFields.join(", ")}`,
+        })
+        return
+      }
+
+      if (outcome.kind === "proposal_conflict") {
+        sendJson(res, 409, {
+          accepted: false,
+          error_code: "ERR_PROPOSAL_RELEASE_CONFLICT",
+          existing_release_id: outcome.existing.release_id,
+          message: `Proposal ${release.proposal_id} is already bound to release ${outcome.existing.release_id}`,
+        })
+        return
+      }
+
+      if (outcome.kind === "idempotent_replay") {
+        const { record } = outcome
         if (TERMINAL_STATES.has(record.state) && record.receipt) {
           sendJson(res, 200, {
             accepted: true,
             idempotent_replay: true,
             release_id: record.release_id,
             state: record.state,
+            reconciliation_required: Boolean(record.reconciliation_required),
             receipt: record.receipt,
           })
           return
@@ -272,6 +371,7 @@ export class ReferenceAdapterServer {
           idempotent_replay: true,
           release_id: record.release_id,
           state: record.state,
+          reconciliation_required: Boolean(record.reconciliation_required),
         })
         return
       }
@@ -280,7 +380,7 @@ export class ReferenceAdapterServer {
       sendJson(res, 202, {
         accepted: true,
         idempotent_replay: false,
-        release_id: record.release_id,
+        release_id: outcome.record.release_id,
         state: "RELEASED",
       })
       this.scheduleExecution(release)
@@ -308,6 +408,9 @@ export class ReferenceAdapterServer {
         return
       }
 
+      // Run crash-recovery scan on reconciliation path as well
+      await this.recoverStaleInFlight()
+
       const releaseId = decodeURIComponent(reconcileMatch[1])
       const record = await this.store.getRelease(releaseId)
       if (!record) {
@@ -321,6 +424,8 @@ export class ReferenceAdapterServer {
       sendJson(res, 200, {
         release_id: record.release_id,
         state: record.state,
+        reconciliation_required: Boolean(record.reconciliation_required),
+        recovered_from_crash: Boolean(record.recovered_from_crash),
         receipt: record.receipt ?? null,
       })
       return
