@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 
-from .canonicalize import compute_action_digest
+from .canonicalize import CanonicalizeError, compute_action_digest
 from .executor import OpsSandboxExecutor, SideEffectTracker, StalePreconditionError
 from .file_store import FileIdempotencyStore
 from .preconditions import PreconditionRegistry
@@ -470,7 +470,14 @@ class OpsRunnerServer:
                 "message": "System ID mismatch",
             }
 
-        recomputed = compute_action_digest(payload["action"])
+        try:
+            recomputed = compute_action_digest(payload["action"])
+        except (CanonicalizeError, UnicodeEncodeError) as exc:
+            return False, 400, {
+                "accepted": False,
+                "error_code": "ERR_INVALID_PAYLOAD",
+                "message": str(exc),
+            }
         if not hmac.compare_digest(recomputed, str(payload["action_digest"])):
             return False, 422, {
                 "accepted": False,

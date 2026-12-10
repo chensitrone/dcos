@@ -1,4 +1,4 @@
-import { computeActionDigest } from "./canonicalize"
+import { CanonicalizeError, computeActionDigest } from "./canonicalize"
 import { constantTimeHexEqual, KeyRing, verifyRequestSignature } from "./signature"
 
 export interface PreconditionSpec {
@@ -224,8 +224,21 @@ export function verifyReleaseRequest(params: {
     }
   }
 
-  // 6. Recompute canonical action_digest and compare in constant time
-  const recomputedDigest = computeActionDigest(parsed.action)
+  // 6. Recompute canonical action_digest (enforcing §5.3 safe integer & lone-surrogate rules) and compare in constant time
+  let recomputedDigest: string
+  try {
+    recomputedDigest = computeActionDigest(parsed.action)
+  } catch (err) {
+    if (err instanceof CanonicalizeError) {
+      return {
+        ok: false,
+        statusCode: 400,
+        errorCode: "ERR_INVALID_PAYLOAD",
+        message: err.message,
+      }
+    }
+    throw err
+  }
   if (!constantTimeHexEqual(recomputedDigest, parsed.action_digest)) {
     return {
       ok: false,

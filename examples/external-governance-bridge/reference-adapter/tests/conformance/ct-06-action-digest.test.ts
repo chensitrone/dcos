@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest"
+import { CanonicalizeError, canonicalizeJson } from "../../src/protocol/canonicalize"
 import { FileIdempotencyStore } from "../../src/idempotency/file-store"
 import { KeyRing } from "../../src/protocol/signature"
 import { ReferenceAdapterServer } from "../../src/server"
@@ -74,5 +75,45 @@ describe("CT-06: Pre-execution parameter tampering rejected via action_digest mi
     expect(after.sha256).toBe(before.sha256)
     expect(after.mtimeMs).toBe(before.mtimeMs)
     expect(Object.keys(await store.readReleasesSnapshot())).toHaveLength(0)
+
+    // CT-06(b): Normative UTF-16 key order vector {"\ue000":1,"😀":2} -> {"😀":2,"\ue000":1} & no HTML escaping
+    expect(canonicalizeJson({ "\ue000": 1, "😀": 2 })).toBe('{"😀":2,"\ue000":1}')
+    expect(canonicalizeJson({ html: "<a&b>", sep: "\u2028\u2029" })).toBe(
+      '{"html":"<a&b>","sep":"\u2028\u2029"}',
+    )
+
+    // CT-06(c): Non-safe-integer numbers and lone UTF-16 surrogates rejected with 400 ERR_INVALID_PAYLOAD
+    expect(() => canonicalizeJson({ n: 1.5 })).toThrow(CanonicalizeError)
+    expect(() => canonicalizeJson({ n: -0 })).toThrow(CanonicalizeError)
+    expect(() => canonicalizeJson({ n: Number.MAX_SAFE_INTEGER + 1 })).toThrow(CanonicalizeError)
+    expect(() => canonicalizeJson({ s: "bad\uD800str" })).toThrow(CanonicalizeError)
+
+    const floatPayload = plane.buildReleasePayload("prop_ct06", {
+      action: { type: "write_file", path: "policy.json", content: "x", ratio: 1.5 },
+    })
+    const floatSigned = plane.signReleaseRequest(floatPayload)
+    const floatRes = await fetch(floatSigned.url, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...floatSigned.headers },
+      body: floatSigned.rawBody,
+    })
+    expect(floatRes.status).toBe(400)
+    expect(((await floatRes.json()) as { error_code: string }).error_code).toBe(
+      "ERR_INVALID_PAYLOAD",
+    )
+
+    const surrogatePayload = plane.buildReleasePayload("prop_ct06", {
+      action: { type: "write_file", path: "policy.json", content: "bad\uD800str" },
+    })
+    const surrogateSigned = plane.signReleaseRequest(surrogatePayload)
+    const surrogateRes = await fetch(surrogateSigned.url, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...surrogateSigned.headers },
+      body: surrogateSigned.rawBody,
+    })
+    expect(surrogateRes.status).toBe(400)
+    expect(((await surrogateRes.json()) as { error_code: string }).error_code).toBe(
+      "ERR_INVALID_PAYLOAD",
+    )
   })
 })

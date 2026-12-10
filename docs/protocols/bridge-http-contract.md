@@ -10,7 +10,7 @@ All control-plane ↔ adapter HTTP requests use `Content-Type: application/json;
 | :--- | :--- | :--- |
 | `X-DCOS-Key-Id` | string | Signing key ID in the sender's KeyRing (`kid_v1`, `kid_v2`, …) |
 | `X-DCOS-Timestamp` | integer ms string | Sender UTC epoch milliseconds |
-| `X-DCOS-Nonce` | string (≥16 chars) | Single-use random nonce for this HTTP attempt |
+| `X-DCOS-Nonce` | printable ASCII (`U+0021–U+007E`, no spaces, `>= 16` chars) | Single-use random nonce for this HTTP attempt; invalid format rejected with `401 ERR_INVALID_SIGNATURE` before HMAC |
 | `X-DCOS-Signature` | 64-char hex | `HMAC-SHA256(keySecret, canonicalString)` |
 
 ### Canonical String
@@ -19,8 +19,9 @@ All control-plane ↔ adapter HTTP requests use `Content-Type: application/json;
 {HTTP_METHOD}\n{PATH_WITH_QUERY}\n{X-DCOS-Key-Id}\n{X-DCOS-Timestamp}\n{X-DCOS-Nonce}\n{SHA256_HEX(RAW_BODY)}
 ```
 
-- `Control-to-Target` requests (`POST {callback_url}`, `GET {callback_url}/{release_id}` / `GET /receipts/:releaseId`) are signed with the **Control-to-Target** KeyRing.
+- `Control-to-Target` requests (`POST {delivery.callback_url}`, `GET {delivery.reconcile_base_url}/{release_id}`) are signed with the **Control-to-Target** KeyRing.
 - `Target-to-Control` requests (`POST /api/v1/bridge/proposals`, `POST /api/v1/bridge/receipts`) are signed with the **Target-to-Control** KeyRing.
+- **Verification Order**: Auth header presence → Nonce format (`U+0021–U+007E`, length `>= 16`) → `key_id` lookup → Timestamp window → HMAC constant-time verify → Envelope validation → Atomic Nonce ledger & authorization conflict check. **Rejected requests MUST NOT record the nonce.**
 
 ---
 
@@ -36,8 +37,8 @@ All control-plane ↔ adapter HTTP requests use `Content-Type: application/json;
      - If the release is already in a terminal state (`EXECUTED` / `EXEC_FAILED` / `STALE_REJECTED`), the adapter MUST return **`HTTP 200 OK`** with the persisted `Receipt` body.
      - If the release is still `RELEASED` or `EXECUTING`, the adapter MUST return **`HTTP 202 Accepted`** with current status.
      - In BOTH cases, **zero duplicate side effects** may occur.
-4. **Reconciliation Pull (`GET {callback_url}/{release_id}` or `GET /receipts/:releaseId`)**:
-   - When the control plane enters `RECEIPT_TIMEOUT` → `RECONCILIATION_REQUIRED`, it queries the adapter's reconciliation endpoint to fetch the authoritative persisted `Receipt` (or current non-terminal status).
+4. **Reconciliation Pull (`GET {delivery.reconcile_base_url}/{release_id}`)**:
+   - When the control plane enters `RECEIPT_TIMEOUT` → `RECONCILIATION_REQUIRED`, it queries the adapter's reconciliation endpoint (`GET {delivery.reconcile_base_url}/{release_id}`; `GET /release/:releaseId` may be exposed as a compatibility alias) to fetch the authoritative persisted `Receipt` (or current non-terminal status with `receipt: null`).
 
 ---
 
@@ -196,15 +197,17 @@ All control-plane ↔ adapter HTTP requests use `Content-Type: application/json;
 
 ### 3.4 Reconciliation Pull (Control Plane → Target)
 
-`GET /receipts/:releaseId` (and alias `GET {callback_url}/:releaseId`, e.g. `GET /release/:releaseId`)
+`GET {delivery.reconcile_base_url}/{release_id}` (reference adapter canonical path: `GET /receipts/:releaseId`; `GET /release/:releaseId` is supported solely as a compatibility alias).
 
 Signed with `Control-to-Target` KeyRing (with empty body `""`).
 
-**Response (`200 OK`):**
+**Response (`200 OK` — terminal state):**
 ```json
 {
   "release_id": "rel_01",
   "state": "EXECUTED",
+  "reconciliation_required": false,
+  "recovered_from_crash": false,
   "receipt": {
     "release_id": "rel_01",
     "proposal_id": "prop_01",
@@ -213,6 +216,8 @@ Signed with `Control-to-Target` KeyRing (with empty body `""`).
     "state": "EXECUTED",
     "action_digest": "sha256:...",
     "executed_at": "2026-12-08T10:40:01.123Z",
+    "error_code": null,
+    "error_message": null,
     "evidence": {
       "execution_count": 1,
       "file_sha256": "...",
@@ -221,6 +226,18 @@ Signed with `Control-to-Target` KeyRing (with empty body `""`).
   }
 }
 ```
+
+**Response (`200 OK` — non-terminal or frozen state):**
+```json
+{
+  "release_id": "rel_01",
+  "state": "RECONCILIATION_REQUIRED",
+  "reconciliation_required": true,
+  "recovered_from_crash": true,
+  "receipt": null
+}
+```
+- Non-terminal states (`RELEASED`, `EXECUTING`, `RECONCILIATION_REQUIRED`) return `receipt: null`.
 - Returns `404 Not Found` (`ERR_RELEASE_NOT_FOUND`) if `release_id` was never persisted.
 
 ---
@@ -229,14 +246,23 @@ Signed with `Control-to-Target` KeyRing (with empty body `""`).
 
 | HTTP Status | `error_code` | Condition |
 | :---: | :--- | :--- |
-| `400` | `ERR_INVALID_PAYLOAD` | Malformed JSON or missing required fields |
-| `401` | `ERR_INVALID_SIGNATURE` | Missing/unknown/revoked `key_id`, `key_id` body/header mismatch, or invalid HMAC signature |
+| `400` | `ERR_INVALID_PAYLOAD` | Malformed JSON, missing required fields, non-safe-integer number in `action` (float/scientific/`-0`/`NaN`/`Infinity`), or lone UTF-16 surrogate |
+| `401` | `ERR_INVALID_SIGNATURE` | Missing auth headers, invalid `X-DCOS-Nonce` format (non-printable-ASCII or `< 16` chars), unknown/revoked `key_id`, `key_id` body/header mismatch, or invalid HMAC signature |
 | `401` | `ERR_TIMESTAMP_SKEW` | `X-DCOS-Timestamp` outside allowed clock skew window |
 | `403` | `ERR_AUDIENCE_MISMATCH` | `release.audience` does not match adapter `audience` |
 | `403` | `ERR_SYSTEM_MISMATCH` | `release.system_id` does not match adapter `system_id` |
-| `409` | `ERR_NONCE_REPLAY` | Exact `X-DCOS-Nonce` already seen (anti-replay rejection) |
-| `409` | `ERR_RELEASE_ID_CONFLICT` | Same `release_id` submitted with mismatched `proposal_id`, `action_digest`, `system_id`, `audience`, `target_resource`, or `hold_id` |
-| `409` | `ERR_PROPOSAL_RELEASE_CONFLICT` | Different `release_id` attempting to bind to an already-accepted `proposal_id` |
+| `409` | `ERR_NONCE_REPLAY` | Exact `X-DCOS-Nonce` already seen in nonce ledger (anti-replay rejection; unified `409`) |
+| `409` | `ERR_RELEASE_ID_CONFLICT` | Same `release_id` submitted with mismatch on any of the 6 frozen authorization-binding fields (`proposal_id`, `action_digest`, `system_id`, `audience`, `target_resource`, `hold_id`; excludes `expires_at` & `key_id`). Response body MUST include `mismatched_fields: string[]`. |
+| `409` | `ERR_PROPOSAL_RELEASE_CONFLICT` | Different `release_id` attempting to bind to an already-accepted `proposal_id`. Response body MUST include `existing_release_id: string`. |
 | `410` | `ERR_RELEASE_EXPIRED` | Current time is past `release.expires_at` |
 | `422` | `ERR_ACTION_DIGEST_MISMATCH` | Recomputed canonical `action_digest` does not match `release.action_digest` |
 | `404` | `ERR_RELEASE_NOT_FOUND` | Reconciliation query for an unknown `release_id` |
+
+### 4.1 Asynchronous Receipt Error Codes (`POST /api/v1/bridge/receipts` & Reconciliation)
+
+When an asynchronous execution terminates in a non-`EXECUTED` state, the `Receipt` payload carries standardized `error_code` and structured evidence:
+
+| Terminal Receipt `state` | `error_code` | Required Evidence / Semantics |
+| :--- | :--- | :--- |
+| `STALE_REJECTED` | `ERR_PRECONDITION_FAILED` | `evidence.execution_count === 0` and `evidence.failed_precondition` (`{ type, reason }`) identifying the drifted precondition. |
+| `EXEC_FAILED` | `ERR_EXECUTION_FAILED` | `error_message` describing the runtime failure after preconditions passed. |

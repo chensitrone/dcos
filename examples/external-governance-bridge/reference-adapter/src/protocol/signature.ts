@@ -6,6 +6,9 @@ export const HEADER_TIMESTAMP = "x-dcos-timestamp"
 export const HEADER_NONCE = "x-dcos-nonce"
 export const HEADER_SIGNATURE = "x-dcos-signature"
 
+/** Printable ASCII U+0021-U+007E (no whitespace), length >= 16 */
+export const PRINTABLE_ASCII_NONCE_RE = /^[\x21-\x7e]{16,}$/
+
 export type KeyStatus = "active" | "retiring" | "revoked"
 
 export interface KeyRingEntry {
@@ -177,6 +180,7 @@ export function verifyRequestSignature(params: {
   const nonce = readHeader(params.headers, HEADER_NONCE)
   const signature = readHeader(params.headers, HEADER_SIGNATURE)
 
+  // 1. Auth header presence
   if (!keyId || !timestampRaw || !nonce || !signature) {
     return {
       ok: false,
@@ -186,6 +190,28 @@ export function verifyRequestSignature(params: {
     }
   }
 
+  // 2. Nonce format: printable ASCII U+0021-U+007E, length >= 16 (checked before key_id / timestamp / HMAC)
+  if (!PRINTABLE_ASCII_NONCE_RE.test(nonce)) {
+    return {
+      ok: false,
+      statusCode: 401,
+      errorCode: "ERR_INVALID_SIGNATURE",
+      message: "X-DCOS-Nonce must be printable ASCII (U+0021-U+007E) with length >= 16",
+    }
+  }
+
+  // 3. key_id lookup
+  const key = params.keyRing.getVerifiableKey(keyId)
+  if (!key) {
+    return {
+      ok: false,
+      statusCode: 401,
+      errorCode: "ERR_INVALID_SIGNATURE",
+      message: `Unknown or revoked key_id: ${keyId}`,
+    }
+  }
+
+  // 4. Timestamp window
   const timestampMs = Number(timestampRaw)
   if (!Number.isFinite(timestampMs)) {
     return {
@@ -204,16 +230,6 @@ export function verifyRequestSignature(params: {
       statusCode: 401,
       errorCode: "ERR_TIMESTAMP_SKEW",
       message: `Timestamp outside allowed skew window (${maxSkew}ms)`,
-    }
-  }
-
-  const key = params.keyRing.getVerifiableKey(keyId)
-  if (!key) {
-    return {
-      ok: false,
-      statusCode: 401,
-      errorCode: "ERR_INVALID_SIGNATURE",
-      message: `Unknown or revoked key_id: ${keyId}`,
     }
   }
 

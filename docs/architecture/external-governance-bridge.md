@@ -87,7 +87,7 @@ Control-plane observation states track **receipt visibility**, NOT business exec
 | :--- | :--- | :--- |
 | `RECEIPT_PENDING` | Release was accepted (`202`), awaiting asynchronous receipt from adapter. | Normal post-release waiting state. |
 | `RECEIPT_TIMEOUT` | No terminal receipt arrived within the configured receipt SLA window. | **MUST NOT** overwrite business state to `EXEC_FAILED`. |
-| `RECONCILIATION_REQUIRED` | Control plane must actively poll `GET {reconcile_url}/{release_id}` (or `GET {callback_url}/{release_id}`) to recover authoritative terminal state. | Converges to `EXECUTED`, `EXEC_FAILED`, or `STALE_REJECTED` once adapter is reachable. |
+| `RECONCILIATION_REQUIRED` | Control plane must actively poll `GET {delivery.reconcile_base_url}/{release_id}` (`GET /release/:releaseId` compatibility alias) to recover authoritative terminal state. | Converges to `EXECUTED`, `EXEC_FAILED`, or `STALE_REJECTED` once adapter is reachable. |
 
 > **Invariant**: Network partitions on the outbound receipt channel MUST NEVER fabricate `EXEC_FAILED`. Only the adapter's authoritative receipt (pushed or pulled via reconciliation) may settle a `RELEASED` execution into a terminal business state.
 
@@ -112,7 +112,7 @@ Control-plane observation states track **receipt visibility**, NOT business exec
 Every authenticated HTTP request MUST carry:
 - `X-DCOS-Key-Id`: Key identifier (`kid`)
 - `X-DCOS-Timestamp`: Unix epoch milliseconds (string)
-- `X-DCOS-Nonce`: Cryptographically random unique request nonce
+- `X-DCOS-Nonce`: Single-use random nonce — MUST consist exclusively of printable ASCII characters (`U+0021–U+007E`, no whitespace) with length `>= 16`. Any nonce violating this format MUST be rejected with **`401 ERR_INVALID_SIGNATURE`** *before* HMAC verification and MUST NOT be written to the nonce ledger (`nonces.json`).
 - `X-DCOS-Signature`: Lowercase hex `HMAC-SHA256` digest
 
 The canonical signing input is exact UTF-8 concatenation joined by `\n`:
@@ -126,22 +126,34 @@ NONCE + "\n" +
 SHA256_HEX(RAW_BODY)
 ```
 
-Verification rules:
-1. `HTTP_METHOD` is uppercase (`GET`, `POST`).
-2. `PATH_WITH_QUERY` is the exact request target path including query string if present (e.g. `/release` or `/receipts/rel_123`).
-3. `SHA256_HEX(RAW_BODY)` is lowercase 64-char hex SHA-256 of the exact raw request body bytes (empty string `""` for `GET` with no body).
-4. Signature comparison MUST use constant-time comparison (`crypto.timingSafeEqual`).
-5. `TIMESTAMP` MUST be within the allowed clock skew window (default `±300,000 ms` / 5 minutes).
+Strict verification order (fail-closed; **rejected requests MUST NOT record the nonce**):
+1. **Auth header presence**: Verify `X-DCOS-Key-Id`, `X-DCOS-Timestamp`, `X-DCOS-Nonce`, and `X-DCOS-Signature` are all present (`401 ERR_INVALID_SIGNATURE`).
+2. **Nonce format**: Verify `X-DCOS-Nonce` matches printable ASCII `U+0021–U+007E` (no spaces) and length `>= 16` (`401 ERR_INVALID_SIGNATURE`).
+3. **`key_id` lookup**: Verify `X-DCOS-Key-Id` resolves to an `active` or `retiring` key in the expected directional KeyRing (`401 ERR_INVALID_SIGNATURE`).
+4. **Timestamp window**: Verify `X-DCOS-Timestamp` is a valid integer within the allowed clock skew window (default `±300,000 ms` / 5 minutes) (`401 ERR_TIMESTAMP_SKEW`).
+5. **HMAC verification**: Compute `HMAC-SHA256` over the canonical string (`HTTP_METHOD` uppercase, `PATH_WITH_QUERY` exact, `SHA256_HEX(RAW_BODY)` lowercase 64-char hex, empty string `""` for `GET` with no body) and compare using constant-time equality (`crypto.timingSafeEqual` / `hmac.compare_digest` / `hmac.Equal`) (`401 ERR_INVALID_SIGNATURE`).
+6. **Envelope & Nonce ledger**: Validate JSON structure, `key_id` body/header match, `expires_at`, `audience`, `system_id`, `action_digest`, then atomically check & commit the nonce ledger (`409 ERR_NONCE_REPLAY` on duplicate nonce) together with `releases.json` authorization conflict checks.
 
 ### 5.3 Deterministic `action_digest`
 
-`action_digest` is computed over the canonical JSON serialization (recursively sorted object keys, no insignificant whitespace, UTF-8 encoded) of the action payload:
+`action_digest` is computed over the canonical JSON serialization (no insignificant whitespace, UTF-8 encoded) of the action payload:
 
 ```text
 action_digest = "sha256:" + SHA256_HEX(CANONICAL_JSON(action_payload))
 ```
 
-The adapter MUST recompute `action_digest` from the received `action` payload and compare it in constant time against `release.action_digest`. Any parameter tampering between approval and execution MUST be rejected before execution.
+#### Number, String & Key-Order Rules
+
+To guarantee bit-for-bit identical digests across heterogeneous runtimes (TypeScript/V8, Python, Go, Rust, JVM):
+1. **Numbers (Safe Integers Only)**: All numeric values in `action` MUST be finite safe integers within `±(2^53 - 1)` (`-9007199254740991` to `9007199254740991`). Floats/decimals, scientific notation (e.g. `1e5`), negative zero (`-0`), `NaN`, and `Infinity` MUST be rejected with **`400 ERR_INVALID_PAYLOAD`**.
+2. **Strings & Escaping**:
+   - Do **NOT** apply HTML escaping: `<`, `>`, and `&` MUST be emitted verbatim (e.g. in Go, configure `enc.SetEscapeHTML(false)` or use a custom canonical encoder).
+   - `U+2028` (LINE SEPARATOR) and `U+2029` (PARAGRAPH SEPARATOR) MUST be emitted as raw UTF-8 bytes, not `\u2028`/`\u2029`.
+   - Lone UTF-16 surrogates (`U+D800–U+DFFF` unpaired) in any string value or object key MUST be rejected with **`400 ERR_INVALID_PAYLOAD`** (preventing cross-runtime UTF-8 encoding crashes).
+3. **Object Key Ordering (UTF-16 Code Units)**: Object keys MUST be sorted in ascending **UTF-16 code unit** order (matching ECMAScript `Array.prototype.sort` / RFC 8785 JCS; in Python, sort by `key.encode("utf-16-be")`).
+   - **Normative Test Vector**: `{"\ue000":1,"😀":2}` MUST canonicalize to `{"😀":2,"\ue000":1}` (because `"😀"` encodes to UTF-16 surrogate pair `0xD83D 0xDE00`, which sorts before BMP code unit `0xE000`).
+
+The adapter MUST recompute `action_digest` from the received `action` payload and compare it in constant time against `release.action_digest`. Any parameter tampering between approval and execution MUST be rejected before execution (`422 ERR_ACTION_DIGEST_MISMATCH`).
 
 ### 5.4 Release Credential Strong Binding
 
@@ -165,7 +177,9 @@ Every signed `Release` credential MUST bind all of the following fields:
 
 | Scenario | Same `Nonce`? | Same `release_id`? | Required Adapter Behavior |
 | :--- | :---: | :---: | :--- |
-| **Replay attack** | Yes | Any | **Reject immediately** (`409 Conflict` or `401 Unauthorized`, code `ERR_NONCE_REPLAY`). Zero state change, zero side effect. |
+| **Replay attack** | Yes | Any | **Reject immediately** (`409 Conflict`, code `ERR_NONCE_REPLAY`). Zero state change, zero side effect. |
+| **Authorization conflict** | No (fresh `Nonce`) | Yes (mismatched binding) | **Reject immediately** (`409 Conflict`, code `ERR_RELEASE_ID_CONFLICT` with `mismatched_fields`). Freezes only the 6 authorization-binding fields (`proposal_id`, `action_digest`, `system_id`, `audience`, `target_resource`, `hold_id`); excludes `expires_at` and `key_id`. |
+| **Proposal conflict** | No (fresh `Nonce`) | No (same `proposal_id`, new `release_id`) | **Reject immediately** (`409 Conflict`, code `ERR_PROPOSAL_RELEASE_CONFLICT` with `existing_release_id`). |
 | **Control-plane retry (in-flight)** | No (fresh `Nonce`) | Yes (`RELEASED` / `EXECUTING`) | Record new `Nonce`, return **`202 Accepted`** with current state. Zero duplicate side effect. |
 | **Control-plane retry (terminal)** | No (fresh `Nonce`) | Yes (`EXECUTED` / `EXEC_FAILED` / `STALE_REJECTED`) | Record new `Nonce`, return **`200 OK`** with the persisted `Receipt`. Zero duplicate side effect. |
 | **Fresh release** | No (fresh `Nonce`) | No (new `release_id`) | Verify signature, window, expiry, bindings, `action_digest`; persist `Nonce` + `RELEASED` record atomically; return **`202 Accepted`**; trigger asynchronous precondition check + execution. |
@@ -175,5 +189,8 @@ Every signed `Release` credential MUST bind all of the following fields:
 ## 7. Companion Specifications
 
 - Wire contract & JSON schemas: [`docs/protocols/bridge-http-contract.md`](../protocols/bridge-http-contract.md)
-- Conformance test matrix (`CT-01` ~ `CT-09`): [`docs/protocols/bridge-conformance-tests.md`](../protocols/bridge-conformance-tests.md)
-- Reference implementation: [`examples/external-governance-bridge/reference-adapter/`](../../examples/external-governance-bridge/reference-adapter/)
+- Conformance test matrix (`CT-01` ~ `CT-12`): [`docs/protocols/bridge-conformance-tests.md`](../protocols/bridge-conformance-tests.md)
+- Reference implementations:
+  - TypeScript: [`examples/external-governance-bridge/reference-adapter/`](../../examples/external-governance-bridge/reference-adapter/)
+  - Python 3 (stdlib): [`examples/external-governance-bridge/ops-runner-python/`](../../examples/external-governance-bridge/ops-runner-python/)
+  - Go (stdlib): [`examples/external-governance-bridge/dcos-bridge-go/`](../../examples/external-governance-bridge/dcos-bridge-go/)

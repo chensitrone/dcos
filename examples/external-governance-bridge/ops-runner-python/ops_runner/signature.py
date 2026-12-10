@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import re
 import secrets
 import time
 from dataclasses import dataclass
@@ -16,6 +17,9 @@ HEADER_SIGNATURE = "x-dcos-signature"
 HEADER_ADMIN_TOKEN = "x-dcos-admin-token"
 HEADER_ACTOR_ROLE = "x-dcos-actor-role"
 HEADER_ACTOR_ID = "x-dcos-actor-id"
+
+# Printable ASCII U+0021-U+007E (no whitespace), length >= 16
+PRINTABLE_ASCII_NONCE_RE = re.compile(r"^[\x21-\x7e]{16,}$")
 
 
 @dataclass(frozen=True)
@@ -148,6 +152,7 @@ def verify_request_signature(
     nonce = _read_header(headers, HEADER_NONCE)
     sig = _read_header(headers, HEADER_SIGNATURE)
 
+    # 1. Auth header presence
     if not key_id or not ts_raw or not nonce or not sig:
         return SignatureCheckResult(
             ok=False,
@@ -156,6 +161,26 @@ def verify_request_signature(
             message="Missing required DCOS authentication headers",
         )
 
+    # 2. Nonce format: printable ASCII U+0021-U+007E, length >= 16 (before key_id / timestamp / HMAC)
+    if not PRINTABLE_ASCII_NONCE_RE.match(nonce):
+        return SignatureCheckResult(
+            ok=False,
+            status_code=401,
+            error_code="ERR_INVALID_SIGNATURE",
+            message="X-DCOS-Nonce must be printable ASCII (U+0021-U+007E) with length >= 16",
+        )
+
+    # 3. key_id lookup
+    key = key_ring.get_verifiable_key(key_id)
+    if key is None:
+        return SignatureCheckResult(
+            ok=False,
+            status_code=401,
+            error_code="ERR_INVALID_SIGNATURE",
+            message=f"Unknown or revoked key_id: {key_id}",
+        )
+
+    # 4. Timestamp window
     try:
         ts_ms = int(ts_raw)
     except ValueError:
@@ -173,15 +198,6 @@ def verify_request_signature(
             status_code=401,
             error_code="ERR_TIMESTAMP_SKEW",
             message=f"Timestamp outside allowed skew window ({max_clock_skew_ms}ms)",
-        )
-
-    key = key_ring.get_verifiable_key(key_id)
-    if key is None:
-        return SignatureCheckResult(
-            ok=False,
-            status_code=401,
-            error_code="ERR_INVALID_SIGNATURE",
-            message=f"Unknown or revoked key_id: {key_id}",
         )
 
     canonical = build_canonical_signing_string(
