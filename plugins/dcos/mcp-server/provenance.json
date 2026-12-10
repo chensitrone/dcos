@@ -2,20 +2,20 @@
   "schemaVersion": 1,
   "artifact": {
     "path": "dist/server.bundle.mjs",
-    "sha256": "4a2cebd6e08f0e0dbc29a8d2a2043a64ea124f138b14d9113c6aad43d3e8ef78",
-    "sizeBytes": 1154898
+    "sha256": "d92359018f93f525ff8494d48ba7a000d3113f8feb24d4bbac4a181e9bcb023a",
+    "sizeBytes": 1389416
   },
   "source": {
-    "anchorCommit": "5caff7494b9fc83fc74ed4fb4a51b01d6115b043",
-    "digest": "0e0f75ebed3b5e0cc595804fe54175fb90f3edc1dac3d136f6e2f439d8ea9160",
+    "anchorCommit": "591e2719b15a7f97c15783724527ca71910a4489",
+    "digest": "eee6f1375007867c6c747c0e5f40ee486932da7c2075a993bd5a96c6fcde3039",
     "files": [
       {
         "path": "package-lock.json",
-        "sha256": "e62b9ebed5957459704284b726c30968cb15132f590e2b862fd1eebee51b94d4"
+        "sha256": "4f5cea96672dc8975a2f42f4acdf0af17d54fc79431c76544971c22efa729fd9"
       },
       {
         "path": "package.json",
-        "sha256": "7447ecda26411865f18e07807ebe415e92a7152e7197c9100f56d5c8dae8cc31"
+        "sha256": "f572411e46d86e393b80c8c1801bc99f2b273990db7d4bcab1c15d7b9220915f"
       },
       {
         "path": "src/client.ts",
@@ -56,5 +56,5 @@
     "canWriteExternal": false,
     "finalTruthAuthority": false
   },
-  "manifestDigest": "2bdfc839de5dc05783050b677a4c162ba255bb2493f95c90fc58af97a014eefc"
+  "manifestDigest": "d4799fd74fc0bd6b76561381a53d525d93b73bb86d507453abf7b5670545ef3a"
 }
