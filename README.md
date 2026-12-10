@@ -2,6 +2,7 @@
 
 [![DCOS CI](https://github.com/chensitrone/dcos/actions/workflows/ci.yml/badge.svg)](https://github.com/chensitrone/dcos/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![M8ven Verified](https://m8ven.ai/badge/mcp/chensitrone-dcos-tx3nzw?variant=verified&v=2bd94409588cef4854af67b1080b5116)](https://m8ven.ai/mcp/chensitrone-dcos-tx3nzw?s=readme)
 
 **Local-First Multi-Agent Control Plane — Stop your AI coding agents from overwriting each other, drifting state, and bypassing human sign-off.**
 
