@@ -16,10 +16,10 @@ for p in (_PKG_ROOT, _TESTS_DIR):
         sys.path.insert(0, p)
 
 from helpers import MockPythonControlPlane, OpsSandbox, http_json  # noqa: E402
-from ops_runner.canonicalize import compute_action_digest  # noqa: E402
+from ops_runner.canonicalize import CanonicalizeError, canonicalize_json, compute_action_digest  # noqa: E402
 from ops_runner.file_store import FileIdempotencyStore  # noqa: E402
 from ops_runner.server import OpsRunnerServer  # noqa: E402
-from ops_runner.signature import KeyEntry, KeyRing, sign_request  # noqa: E402
+from ops_runner.signature import KeyEntry, KeyRing, sign_request, verify_request_signature  # noqa: E402
 
 WORKER_SCRIPT = os.path.join(_TESTS_DIR, "worker_lock_race.py")
 
@@ -195,7 +195,7 @@ class TestBridgeConformanceCT01ToCT12(unittest.TestCase):
         self.assertEqual(len(store.read_releases_snapshot()), 0)
 
     def test_ct04_nonce_replay_rejected_with_409(self) -> None:
-        sandbox, store, plane, adapter, _, _ = self._boot_pair(prefix="py-ct04-")
+        sandbox, store, plane, adapter, c2t, _ = self._boot_pair(prefix="py-ct04-")
         before = sandbox.read_service_info()
 
         plane.submit_proposal({
@@ -232,6 +232,27 @@ class TestBridgeConformanceCT01ToCT12(unittest.TestCase):
         self.assertEqual(after_replay["service_state"]["reload_count"], 1)
         self.assertEqual(after_replay["sha256"], after_first["sha256"])
         self.assertIn(fixed_nonce, store.read_nonces_snapshot())
+
+        # CT-04(b): 15-char short nonce rejected with 401 ERR_INVALID_SIGNATURE and NOT recorded
+        short_nonce = "short_nonce_123"
+        self.assertEqual(len(short_nonce), 15)
+        url_s, raw_s, hdrs_s = plane.sign_release_request(first["payload"], nonce=short_nonce)
+        st_s, body_s = http_json("POST", url_s, headers=hdrs_s, raw_body=raw_s)
+        self.assertEqual(st_s, 401)
+        self.assertEqual(body_s["error_code"], "ERR_INVALID_SIGNATURE")
+
+        # CT-04(c): 8-emoji nonce (UTF-16 length 16, non-ASCII) rejected with 401 ERR_INVALID_SIGNATURE
+        emoji_nonce = "😀" * 8
+        emoji_headers = sign_request(c2t, "POST", "/release", first["raw_body"], nonce=emoji_nonce)
+        emoji_check = verify_request_signature(c2t, "POST", "/release", first["raw_body"], emoji_headers)
+        self.assertFalse(emoji_check.ok)
+        self.assertEqual(emoji_check.status_code, 401)
+        self.assertEqual(emoji_check.error_code, "ERR_INVALID_SIGNATURE")
+
+        nonces_after = store.read_nonces_snapshot()
+        self.assertNotIn(short_nonce, nonces_after)
+        self.assertNotIn(emoji_nonce, nonces_after)
+        self.assertEqual(list(nonces_after.keys()), [fixed_nonce])
 
     def test_ct05_release_idempotency_new_nonce_returns_200_receipt(self) -> None:
         sandbox, store, plane, adapter, _, _ = self._boot_pair(prefix="py-ct05-")
@@ -308,6 +329,41 @@ class TestBridgeConformanceCT01ToCT12(unittest.TestCase):
         self.assertEqual(after["sha256"], before["sha256"])
         self.assertEqual(after["service_state"]["reload_count"], 0)
         self.assertEqual(len(store.read_releases_snapshot()), 0)
+
+        # CT-06(b): Normative UTF-16 key order vector {"\ue000":1,"😀":2} -> {"😀":2,"\ue000":1} & no HTML escaping
+        self.assertEqual(canonicalize_json({"\ue000": 1, "😀": 2}), '{"😀":2,"\ue000":1}')
+        self.assertEqual(
+            canonicalize_json({"html": "<a&b>", "sep": "\u2028\u2029"}),
+            '{"html":"<a&b>","sep":"\u2028\u2029"}',
+        )
+
+        # CT-06(c): Non-safe-integer numbers and lone UTF-16 surrogates rejected with 400 ERR_INVALID_PAYLOAD (never 500)
+        with self.assertRaises(CanonicalizeError):
+            canonicalize_json({"n": 1.5})
+        with self.assertRaises(CanonicalizeError):
+            canonicalize_json({"n": 1 << 53})
+        with self.assertRaises(CanonicalizeError):
+            canonicalize_json({"s": "bad\ud800str"})
+
+        float_payload = plane.build_release_payload(
+            "prop_ct06",
+            {"action": {"type": "apply_config", "path": "service.conf", "content": "x", "ratio": 1.5}},
+        )
+        url_f, raw_f, hdrs_f = plane.sign_release_request(float_payload)
+        st_f, body_f = http_json("POST", url_f, headers=hdrs_f, raw_body=raw_f)
+        self.assertEqual(st_f, 400)
+        self.assertEqual(body_f["error_code"], "ERR_INVALID_PAYLOAD")
+
+        # Send JSON containing an escaped lone surrogate \ud800 directly on the wire
+        surrogate_payload = plane.build_release_payload(
+            "prop_ct06",
+            {"action": {"type": "apply_config", "path": "service.conf", "content": "placeholder"}},
+        )
+        raw_surr = json.dumps(surrogate_payload).replace('"placeholder"', '"bad\\ud800str"').encode("utf-8")
+        hdrs_surr = sign_request(plane.c2t_key_ring, "POST", "/release", raw_surr)
+        st_surr, body_surr = http_json("POST", adapter.release_url, headers=hdrs_surr, raw_body=raw_surr)
+        self.assertEqual(st_surr, 400)
+        self.assertEqual(body_surr["error_code"], "ERR_INVALID_PAYLOAD")
 
     def test_ct07_precondition_drift_during_hold_reports_stale_rejected(self) -> None:
         sandbox, store, plane, adapter, _, _ = self._boot_pair(prefix="py-ct07-")

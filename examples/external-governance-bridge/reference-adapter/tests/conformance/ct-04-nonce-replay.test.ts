@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest"
 import { FileIdempotencyStore } from "../../src/idempotency/file-store"
-import { KeyRing } from "../../src/protocol/signature"
+import { KeyRing, signRequest, verifyRequestSignature } from "../../src/protocol/signature"
 import { ReferenceAdapterServer } from "../../src/server"
 import { MockDcosControlPlane } from "../helpers/mock-dcos-plane"
 import { createSandbox } from "../helpers/sandbox"
@@ -89,5 +89,52 @@ describe("CT-04: Duplicate Nonce replay attack rejection", () => {
 
     const nonces = await store.readNoncesSnapshot()
     expect(nonces[fixedNonce]).toBeDefined()
+
+    // CT-04(b): 15-char short nonce rejected with 401 ERR_INVALID_SIGNATURE and NOT recorded in nonces.json
+    const shortNonce = "short_nonce_123"
+    expect(shortNonce.length).toBe(15)
+    const shortSigned = plane.signReleaseRequest(first.payload, { nonce: shortNonce })
+    const shortRes = await fetch(adapter.releaseUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json; charset=utf-8",
+        ...shortSigned.headers,
+      },
+      body: shortSigned.rawBody,
+    })
+    expect(shortRes.status).toBe(401)
+    expect(((await shortRes.json()) as { error_code: string }).error_code).toBe(
+      "ERR_INVALID_SIGNATURE",
+    )
+
+    // CT-04(c): 8-emoji nonce (UTF-16 length 16, non-ASCII) rejected with 401 ERR_INVALID_SIGNATURE and NOT recorded
+    const emojiNonce = "😀".repeat(8)
+    expect(emojiNonce.length).toBe(16)
+    const emojiHeaders = signRequest({
+      keyRing: c2t,
+      method: "POST",
+      pathWithQuery: "/release",
+      rawBody: first.rawBody,
+      nonce: emojiNonce,
+    })
+    const emojiVerify = verifyRequestSignature({
+      keyRing: c2t,
+      method: "POST",
+      pathWithQuery: "/release",
+      rawBody: first.rawBody,
+      headers: emojiHeaders,
+    })
+    expect(emojiVerify.ok).toBe(false)
+    if (!emojiVerify.ok) {
+      expect(emojiVerify.statusCode).toBe(401)
+      expect(emojiVerify.errorCode).toBe("ERR_INVALID_SIGNATURE")
+    }
+
+    // Verify neither malformed nonce was written to nonces.json
+    const noncesAfter = await store.readNoncesSnapshot()
+    expect(noncesAfter[shortNonce]).toBeUndefined()
+    expect(noncesAfter[emojiNonce]).toBeUndefined()
+    expect(Object.keys(noncesAfter)).toEqual([fixedNonce])
+    expect(adapter.tracker.totalExecutions).toBe(1)
   })
 })
