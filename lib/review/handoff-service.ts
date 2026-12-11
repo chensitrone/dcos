@@ -27,6 +27,18 @@ const FULL_HASH = /^[0-9a-f]{40}$/i
 const MAX_REPORT_BODY_LENGTH = 10_000
 const MAX_REASON_LENGTH = 2_000
 const FORBIDDEN_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\uFFFD]/
+export const DEFAULT_MAX_REVIEW_ROUNDS = 3
+
+function resolveMaxReviewRounds(configured?: number): number {
+  if (typeof configured === "number" && Number.isInteger(configured) && configured >= 1) {
+    return configured
+  }
+  const fromEnv = Number.parseInt(process.env.DCOS_MAX_REVIEW_ROUNDS ?? "", 10)
+  if (Number.isInteger(fromEnv) && fromEnv >= 1) {
+    return fromEnv
+  }
+  return DEFAULT_MAX_REVIEW_ROUNDS
+}
 
 export class ReviewHandoffServiceError extends Error {
   constructor(
@@ -63,6 +75,8 @@ export type ReviewHandoffDeps = {
   runDocumentVerification?(input: DocumentVerificationInput): Promise<ReviewVerification[]>
   git: ReviewGitDeps
   now(): Date
+  /** L3 rework circuit breaker: max allowed review return rounds before requiring human escalation (default 3). */
+  maxReviewRounds?: number
 }
 
 export type ReviewHandoffService = {
@@ -472,13 +486,24 @@ export function createReviewHandoffService(deps: ReviewHandoffDeps): ReviewHando
       validateReason(reason)
       const existing = await existingDisposition(taskId, snapshotId, "returned", "in_progress")
       if (existing) return existing
-      const { handoff } = await loadDispositionTarget(taskId, snapshotId)
+      const { handoff, item } = await loadDispositionTarget(taskId, snapshotId)
       const latest = handoff.attempts[handoff.attempts.length - 1]
       if (!latest || latest.status !== "completed" || !latest.verdict) {
         serviceError("review-disposition-invalid", 409, "尚无御史结论，不能打回返工。")
       }
       if (latest.verdict.verdict !== "needs-revision" && latest.verdict.verdict !== "rejected") {
         serviceError("review-disposition-invalid", 409, `只有 needs-revision/rejected 可以打回返工，当前为 ${latest.verdict.verdict}。`)
+      }
+      const maxRounds = resolveMaxReviewRounds(deps.maxReviewRounds)
+      const priorReturnRounds = (item.comments ?? []).filter(
+        (c) => c.type === "审核" && c.verdict === "打回",
+      ).length
+      if (priorReturnRounds >= maxRounds) {
+        serviceError(
+          "review-max-rounds-exceeded",
+          409,
+          `工单 ${taskId} 已达到最大审校返工轮次上限（${priorReturnRounds}/${maxRounds}），禁止继续打回返工，请通过 escalateHandoff 升级中书令人工处置。`,
+        )
       }
       const comment = dispositionComment("打回", snapshotId, reason, "打回返工")
       const outcome = await applyDisposition(taskId, comment, "in_progress")

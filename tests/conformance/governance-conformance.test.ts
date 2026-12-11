@@ -1829,16 +1829,33 @@ describe("DCOS L2 Agent Governance Conformance Suite (13 Adversarial Invariants)
     // 13B: `/api/court-board/finalize` rejects missing/nonexistent durable verdictId -> 403 REVIEW_VERDICT_REQUIRED
     const digestA = "a".repeat(64)
     const digestB = "b".repeat(64)
-    const makeFinalizeReq = (body: Record<string, unknown>) =>
+    const makeFinalizeReq = (body: Record<string, unknown>, includeHumanSignoff = true) =>
       new NextRequest("http://localhost:3000/api/court-board/finalize", {
         method: "POST",
         headers: {
           "content-type": "application/json",
           origin: "http://localhost:3000",
           "x-dcos-token": "dual-operator-write-token",
+          ...(includeHumanSignoff
+            ? { "x-dcos-human-signoff-token": "dual-isolated-human-signoff-token" }
+            : {}),
         },
         body: JSON.stringify(body),
       })
+
+    // 13A-2: `/api/court-board/finalize` also rejects requests without isolated DCOS_HUMAN_SIGNOFF_TOKEN
+    const finalizeWithoutSignoffRes = await finalizePost(
+      makeFinalizeReq(
+        {
+          taskId: "CONF-DUAL-FINALIZE",
+          verdictId: "verdict-does-not-exist",
+          currentEvidenceDigest: digestA,
+        },
+        false,
+      ),
+    )
+    expect(finalizeWithoutSignoffRes.status).toBe(403)
+    expect(await finalizeWithoutSignoffRes.json()).toMatchObject({ code: "HUMAN_SIGNOFF_FORBIDDEN" })
 
     const missingVerdictRes = await finalizePost(
       makeFinalizeReq({

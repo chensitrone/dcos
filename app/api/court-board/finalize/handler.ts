@@ -15,7 +15,7 @@
 import { join } from "node:path"
 import { NextRequest, NextResponse } from "next/server"
 
-import { checkDcosOperatorAccess } from "@/lib/dcos-operator-auth"
+import { checkDcosHumanSignoffAccess, checkDcosOperatorAccess } from "@/lib/dcos-operator-auth"
 import { courtBoardStore } from "@/lib/court-board-store"
 import { createReviewAuthorityService } from "@/lib/review-authority/apply"
 import { ReviewVerdictStore } from "@/lib/review-authority/store"
@@ -41,6 +41,10 @@ export function createFinalizeHandler(
     const access = checkDcosOperatorAccess(request)
     if (!access.ok) {
       return NextResponse.json({ error: access.error, code: "finalize-operator-denied" }, { status: access.status })
+    }
+    const signoff = checkDcosHumanSignoffAccess(request)
+    if (!signoff.ok) {
+      return NextResponse.json({ error: signoff.error, code: signoff.code }, { status: signoff.status })
     }
     if (process.env.DCOS_ALLOW_JSON_WRITE !== "true") {
       return NextResponse.json(

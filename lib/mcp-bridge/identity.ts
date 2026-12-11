@@ -716,3 +716,60 @@ export async function verifyAgentIdentityToken(
 
   return { ok: true, claims }
 }
+
+export interface StrictIdentityPolicyOptions {
+  nodeEnv?: string
+  requireVerifiedIdentity?: boolean
+  allowInsecureLegacyIdentity?: boolean
+  signingSecret?: string
+}
+
+export interface StrictIdentityPolicyResolution {
+  strict: boolean
+  forcedByProduction: boolean
+  downgradeIgnored: boolean
+  signingSecretConfigured: boolean
+}
+
+/**
+ * Resolves strict identity verification policy directly at the identity layer.
+ * In `NODE_ENV === "production"`, strict verification is unconditionally forced:
+ * `DCOS_REQUIRE_VERIFIED_IDENTITY=false` and `DCOS_ALLOW_INSECURE_LEGACY_IDENTITY=true`
+ * are ignored (fail-closed).
+ */
+export function resolveStrictIdentityPolicy(
+  options: StrictIdentityPolicyOptions = {},
+): StrictIdentityPolicyResolution {
+  const nodeEnv = (options.nodeEnv ?? process.env.NODE_ENV ?? "").trim().toLowerCase()
+  const isProduction = nodeEnv === "production"
+  const envRequireFalse =
+    process.env.DCOS_REQUIRE_VERIFIED_IDENTITY?.trim().toLowerCase() === "false"
+  const envAllowLegacy =
+    process.env.DCOS_ALLOW_INSECURE_LEGACY_IDENTITY?.trim().toLowerCase() === "true"
+  const requestedDowngrade =
+    options.requireVerifiedIdentity === false ||
+    options.allowInsecureLegacyIdentity === true ||
+    envRequireFalse ||
+    envAllowLegacy
+  const secret = (options.signingSecret ?? process.env.DCOS_IDENTITY_SIGNING_SECRET ?? "").trim()
+
+  if (isProduction) {
+    return {
+      strict: true,
+      forcedByProduction: true,
+      downgradeIgnored: requestedDowngrade,
+      signingSecretConfigured: secret.length > 0,
+    }
+  }
+
+  const strict =
+    options.requireVerifiedIdentity === true ||
+    process.env.DCOS_REQUIRE_VERIFIED_IDENTITY?.trim().toLowerCase() === "true" ||
+    secret.length > 0
+  return {
+    strict: requestedDowngrade && options.requireVerifiedIdentity !== true ? false : strict,
+    forcedByProduction: false,
+    downgradeIgnored: false,
+    signingSecretConfigured: secret.length > 0,
+  }
+}
