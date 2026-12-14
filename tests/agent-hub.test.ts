@@ -33,6 +33,12 @@ describe("Agent Hub registry, config generation, auth, and isolation", () => {
       "codex-reviewer",
       "hermes-ops",
     ])
+    expect(initial.map((a) => [a.id, a.harnessMode])).toEqual([
+      ["gemini-lead", "thin"],
+      ["antigravity-worker", "thin"],
+      ["codex-reviewer", "guided"],
+      ["hermes-ops", "guided"],
+    ])
 
     const created = await registerAgent(
       {
@@ -47,6 +53,7 @@ describe("Agent Hub registry, config generation, auth, and isolation", () => {
     expect(created.agent.pinnedRole).toBe("yushitai")
     expect(created.agent.pinnedActorId).toBe("claude-reviewer-01")
     expect(created.agent.forceHold).toBe(true)
+    expect(created.agent.harnessMode).toBe("guided")
     expect(created.agents).toHaveLength(5)
 
     // Duplicate ID is rejected with 409
@@ -62,13 +69,73 @@ describe("Agent Hub registry, config generation, auth, and isolation", () => {
     expect(serverCfg?.command).toBe("npx")
     expect(serverCfg?.env.DCOS_BRIDGE_PINNED_ROLE).toBe("yushitai")
     expect(serverCfg?.env.DCOS_BRIDGE_PINNED_ACTOR_ID).toBe("claude-reviewer-01")
+    expect(serverCfg?.env.DCOS_HARNESS_MODE).toBe("guided")
     expect(serverCfg?.env.DCOS_BRIDGE_ESCALATE_TOOLS).toBe("*")
 
-    // Generated config.yaml includes pinned env & force_hold_on_write
+    // Generated config.yaml includes pinned env, harness block & force_hold_on_write
     const yaml = generateAgentConfigYaml(created.agent)
     expect(yaml).toContain("DCOS_BRIDGE_PINNED_ROLE: yushitai")
     expect(yaml).toContain("DCOS_BRIDGE_PINNED_ACTOR_ID: claude-reviewer-01")
+    expect(yaml).toContain("DCOS_HARNESS_MODE: guided")
+    expect(yaml).toContain("mode: guided")
+    expect(yaml).toContain("context_mode: inline")
+    expect(yaml).toContain("plan_gate: required")
+    expect(yaml).toContain("strict_schema_guidance: true")
     expect(yaml).toContain("force_hold_on_write: true")
+    expect(yaml).toContain("require_cas_resource_hash: true")
+
+    // Thin harness mode exports file_index without weakening governance gates
+    const thinAgent = await registerAgent(
+      {
+        id: "flagship-thin-01",
+        name: "Flagship Thin Executor",
+        role: "executor",
+        harnessMode: "thin",
+        forceHold: true,
+      },
+      { agentsPath },
+    )
+    expect(thinAgent.agent.harnessMode).toBe("thin")
+    const thinJson = JSON.parse(generateMcpConfigJson(thinAgent.agent)) as {
+      mcpServers: Record<string, { env: Record<string, string> }>
+    }
+    expect(thinJson.mcpServers["dcos-flagship-thin-01"]?.env.DCOS_HARNESS_MODE).toBe("thin")
+    expect(thinJson.mcpServers["dcos-flagship-thin-01"]?.env.DCOS_BRIDGE_ESCALATE_TOOLS).toBe("*")
+    const thinYaml = generateAgentConfigYaml(thinAgent.agent)
+    expect(thinYaml).toContain("mode: thin")
+    expect(thinYaml).toContain("context_mode: file_index")
+    expect(thinYaml).toContain("plan_gate: optional")
+    expect(thinYaml).toContain("strict_schema_guidance: false")
+    expect(thinYaml).toContain("force_hold_on_write: true")
+    expect(thinYaml).toContain("require_cas_resource_hash: true")
+
+    // Invalid harnessMode fails closed with 400
+    await expect(
+      registerAgent({ id: "bad-mode-01", name: "Bad Mode", role: "executor", harnessMode: "unrestricted" }, { agentsPath }),
+    ).rejects.toMatchObject({ code: "INVALID_HARNESS_MODE", status: 400 })
+
+    // Legacy agents.json entries without harnessMode fall back to guided
+    const legacyPath = path.join(dir, "legacy-agents.json")
+    await fs.writeFile(
+      legacyPath,
+      JSON.stringify([
+        {
+          id: "legacy-worker",
+          name: "Legacy Worker",
+          role: "executor",
+          pinnedRole: "executor",
+          pinnedActorId: "legacy-worker",
+          forceHold: false,
+          transport: "mcp_stdio",
+          description: "legacy",
+          builtin: false,
+          createdAt: "2026-12-01T00:00:00+08:00",
+        },
+      ]),
+      "utf8",
+    )
+    const legacyLoaded = await listRegisteredAgents({ agentsPath: legacyPath })
+    expect(legacyLoaded.find((a) => a.id === "legacy-worker")?.harnessMode).toBe("guided")
 
     // Real data/agents.json must not be created
     await expect(fs.access(path.resolve(process.cwd(), "data", "agents.json"))).rejects.toThrow()

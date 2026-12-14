@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { AgentHubError, listRegisteredAgents, registerAgent } from "@/lib/agent-hub"
 import { checkDcosReadAccess, checkDcosWriteAccess } from "@/lib/dcos-api-auth"
 
-const ALLOWED_POST_KEYS = new Set(["id", "name", "role", "forceHold", "transport", "description"])
+const ALLOWED_POST_KEYS = new Set(["id", "name", "role", "forceHold", "harnessMode", "transport", "description"])
 
 export function createCollabAgentsGetHandler(options?: { agentsPath?: string }) {
   return async function GET(request: NextRequest) {
@@ -52,6 +52,7 @@ export function createCollabAgentsPostHandler(options?: { agentsPath?: string })
           name: body.name,
           role: body.role,
           forceHold: body.forceHold,
+          harnessMode: body.harnessMode,
           transport: body.transport,
           description: body.description,
         },
