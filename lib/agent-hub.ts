@@ -5,8 +5,11 @@ import { promises as fs } from "node:fs"
 import path from "node:path"
 
 import {
+  DEFAULT_AGENT_HARNESS_MODE,
   DEFAULT_BUILTIN_AGENTS,
+  resolveAgentHarnessMode,
   ROLE_TO_PINNED_ROLE,
+  type AgentHarnessMode,
   type AgentRoleCategory,
   type RegisteredAgent,
 } from "@/lib/agent-hub-config"
@@ -15,6 +18,7 @@ import { withFileLock } from "@/lib/mcp-bridge/governance"
 
 const AGENT_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{1,48}$/
 const ALLOWED_ROLES = new Set<AgentRoleCategory>(["executor", "reviewer", "ops", "strategist"])
+const ALLOWED_HARNESS_MODES = new Set<AgentHarnessMode>(["thin", "guided"])
 const ALLOWED_TRANSPORTS = new Set<RegisteredAgent["transport"]>(["mcp_stdio", "cli_sandbox", "webhook"])
 const FORBIDDEN_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\uFFFD]/
 
@@ -80,7 +84,10 @@ function mergeWithBuiltins(stored: RegisteredAgent[]): RegisteredAgent[] {
   }
   for (const item of stored) {
     if (item && typeof item.id === "string" && item.id.trim()) {
-      byId.set(item.id, item)
+      byId.set(item.id, {
+        ...item,
+        harnessMode: resolveAgentHarnessMode(item.harnessMode),
+      })
     }
   }
   return [...byId.values()]
@@ -97,6 +104,7 @@ export interface RegisterAgentInput {
   name?: unknown
   role?: unknown
   forceHold?: unknown
+  harnessMode?: unknown
   transport?: unknown
   description?: unknown
 }
@@ -132,6 +140,14 @@ export async function registerAgent(
   }
 
   const forceHold = Boolean(input.forceHold)
+  let harnessMode: AgentHarnessMode = DEFAULT_AGENT_HARNESS_MODE
+  if (input.harnessMode !== undefined && input.harnessMode !== null && input.harnessMode !== "") {
+    const rawHarnessMode = typeof input.harnessMode === "string" ? input.harnessMode.trim() : ""
+    if (!ALLOWED_HARNESS_MODES.has(rawHarnessMode as AgentHarnessMode)) {
+      throw new AgentHubError("INVALID_HARNESS_MODE", "模型分层模式必须是 thin 或 guided。")
+    }
+    harnessMode = rawHarnessMode as AgentHarnessMode
+  }
   const rawTransport = typeof input.transport === "string" && input.transport.trim() ? input.transport.trim() : "mcp_stdio"
   if (!ALLOWED_TRANSPORTS.has(rawTransport as RegisteredAgent["transport"])) {
     throw new AgentHubError("INVALID_TRANSPORT", "接入方式必须是 mcp_stdio / cli_sandbox / webhook。")
@@ -160,6 +176,7 @@ export async function registerAgent(
       pinnedRole: ROLE_TO_PINNED_ROLE[role],
       pinnedActorId: rawId,
       forceHold,
+      harnessMode,
       transport,
       description: rawDescription || `自定义${role}智能体（通过 Agent Hub 接入）。`,
       builtin: false,

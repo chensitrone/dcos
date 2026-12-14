@@ -5,8 +5,10 @@ import path from "node:path"
 import { promisify } from "node:util"
 
 import { listRegisteredAgents } from "@/lib/agent-hub"
-import type { RegisteredAgent } from "@/lib/agent-hub-config"
+import type { AgentHarnessMode, RegisteredAgent } from "@/lib/agent-hub-config"
+import { buildThinContextIndex, formatThinContextIndexMarkdown } from "@/lib/context-index"
 import { getUnresolvedBlockers, isReadyToClaim, toIsoSecondsBeijing } from "@/lib/court-board"
+import type { ReworkMeterReading } from "@/lib/review/rework-meter"
 import { hasApprovedReview, validateTransition } from "@/lib/court-board-state"
 import type { CourtBoardStore } from "@/lib/court-board-store"
 import { readBoardItems } from "@/lib/mcp-bridge/bridge"
@@ -215,7 +217,36 @@ export async function readMemoryInboxDrafts(inboxDir?: string): Promise<MemoryIn
   return drafts
 }
 
-export function buildDispatchPackPrompt(item: Pick<CourtBoardItem, "id" | "projectId" | "title" | "body" | "nextAction">): string {
+export function buildDispatchPackPrompt(
+  item: Pick<CourtBoardItem, "id" | "projectId" | "title" | "body" | "nextAction" | "comments">,
+  options?: {
+    harnessMode?: AgentHarnessMode
+    meter?: ReworkMeterReading
+    boardFile?: string
+  },
+): string {
+  if (options?.harnessMode === "thin") {
+    const index = buildThinContextIndex({
+      taskId: item.id,
+      projectId: item.projectId,
+      boardFile: options.boardFile,
+      commentsCount: item.comments?.length ?? 0,
+      body: item.body,
+    })
+    return [
+      "DCOS_TASK_CONTEXT_V1",
+      `taskId: ${item.id}`,
+      `projectId: ${item.projectId}`,
+      `title: ${item.title}`,
+      "harnessMode: thin",
+      "",
+      formatThinContextIndexMarkdown(index, options.meter),
+      "",
+      "出入口门禁：先调用 dcos_claim_task（role=executor）领单，按需读取工单与红线文件；完成实跑验证后仅提交交审，严禁自审或自动标为 DONE。",
+      ...(item.nextAction ? ["", `下一步提示：${item.nextAction}`] : []),
+    ].join("\n")
+  }
+
   return [
     "DCOS_TASK_CONTEXT_V1",
     `taskId: ${item.id}`,

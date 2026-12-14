@@ -1,4 +1,7 @@
+import type { AgentHarnessMode } from "@/lib/agent-hub-config"
 import { parseDcosTaskContext } from "@/lib/agent-native-contract"
+import { buildThinContextIndex, formatThinContextIndexMarkdown } from "@/lib/context-index"
+import type { ReworkMeterReading } from "@/lib/review/rework-meter"
 import type { CourtBoardItem, CourtBoardProject } from "@/lib/types"
 
 export type DispatchTier = "quick_fix" | "standard_ticket"
@@ -76,6 +79,9 @@ export interface BuildLocalDispatchInput {
   summaryZh?: string
   sourceRunId?: string
   nowIso?: string
+  harnessMode?: AgentHarnessMode
+  meter?: ReworkMeterReading
+  boardFile?: string
 }
 
 export function buildLocalDispatchBoardItem(input: BuildLocalDispatchInput): CourtBoardItem {
@@ -150,6 +156,44 @@ export function buildLocalDispatchPromptPack(
   const contextJson = JSON.stringify(contextPayload, null, 2)
   const trimmedAllowed = input.allowedPaths?.trim()
   const trimmedSummary = input.summaryZh?.trim()
+
+  if (input.harnessMode === "thin") {
+    const allowedList = trimmedAllowed
+      ? trimmedAllowed.split(/[,\n]/).map((s) => s.trim()).filter(Boolean)
+      : undefined
+    const index = buildThinContextIndex({
+      taskId: input.taskId?.trim() || "UNASSIGNED",
+      projectId: input.projectId,
+      boardFile: input.boardFile,
+      allowedPaths: allowedList,
+      body: trimmedSummary || input.intentText,
+    })
+    const thinSections = [
+      `# DCOS Thin Dispatch（${tierMeta.label} / thin）`,
+      "",
+      `- **工单编号**：${input.taskId?.trim() || "（尚未写入议事厅）"}`,
+      `- **目标项目**：${input.projectName}（\`${input.projectId}\`）`,
+      `- **工作区路径**：\`${workspacePath}\``,
+      "",
+      "## DCOS_TASK_CONTEXT",
+      "```json",
+      contextJson,
+      "```",
+      "",
+      formatThinContextIndexMarkdown(index, input.meter),
+      "",
+      "## 任务意图",
+      trimmedSummary || input.intentText.trim(),
+      "",
+      "## 出入口门禁（不可违背）",
+      "- `RULE-WRITE-001`：未经明确授权不改写运行态 JSON、不触发真实外部写入、不自动 `git push`。",
+      "- `RULE-DONE-001`：完成后仅提交 `REVIEW_PENDING` 并附实跑检查与 `git log -1 --format=\"%h %ci %s\"`，严禁自审结案。",
+    ]
+    return {
+      text: thinSections.join("\n"),
+      contextJson,
+    }
+  }
 
   const executionProtocol =
     input.tier === "standard_ticket"

@@ -70,7 +70,11 @@ export function createReviewReturnHandler(service: ReviewHandoffService = getRev
         snapshotId: snapshotId as string,
         reason: reason as string,
       })
-      return NextResponse.json({ item: { id: result.item.id, status: result.item.status }, reused: result.reused })
+      return NextResponse.json({
+        item: { id: result.item.id, status: result.item.status },
+        reused: result.reused,
+        ...(result.meter ? { meter: result.meter } : {}),
+      })
     } catch (error) {
       return errorResponse(error)
     }

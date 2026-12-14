@@ -496,4 +496,174 @@ describe("DCOS MCP Bridge governance & tools", () => {
       else process.env.DCOS_HUMAN_SIGNOFF_TOKEN = prevHuman
     }
   })
+
+  it("enforces fail-closed REWORK_LIMIT_EXCEEDED on dcosSubmitReview REJECT and attaches rework meter on claim/review", async () => {
+    const ws = await createTempWorkspace([
+      makeItem({
+        id: "TASK-METER-1",
+        status: "open",
+        title: "MCP Rework Circuit Breaker",
+      }),
+    ])
+    const configWithLimit = { ...ws.config, maxReviewRounds: 2 }
+
+    const claimed = await dcosClaimTask(
+      { role: "executor", actorId: "antigravity-worker", taskId: "TASK-METER-1" },
+      configWithLimit,
+    )
+    expect(claimed.decision).toBe("allow")
+    expect(claimed.meter).toMatchObject({
+      round: 0,
+      maxReviewRounds: 2,
+      remainingRounds: 2,
+      exhausted: false,
+    })
+
+    // Round 1 REJECT allowed
+    const reject1 = await dcosSubmitReview(
+      {
+        role: "yushitai",
+        actorId: "codex-reviewer",
+        taskId: "TASK-METER-1",
+        verdict: "REJECT",
+        reasonCodes: ["missing_verification"],
+        findings: [{ file: "lib/a.ts", line: 12, severity: "high", issue: "missing unit test" }],
+      },
+      configWithLimit,
+    )
+    expect(reject1.decision).toBe("allow")
+    expect(reject1.meter).toMatchObject({
+      round: 1,
+      maxReviewRounds: 2,
+      remainingRounds: 1,
+      exhausted: false,
+      blockingFindingsCount: 1,
+    })
+    expect(reject1.task.comments?.at(-1)?.body).toContain("[Meter] round=1/2")
+
+    // Round 2 REJECT allowed (reaches maxReviewRounds)
+    const reject2 = await dcosSubmitReview(
+      {
+        role: "yushitai",
+        actorId: "codex-reviewer",
+        taskId: "TASK-METER-1",
+        verdict: "REJECT",
+        reasonCodes: ["regression"],
+        findings: [{ file: "lib/a.ts", line: 18, severity: "critical", issue: "still failing" }],
+      },
+      configWithLimit,
+    )
+    expect(reject2.decision).toBe("allow")
+    expect(reject2.meter).toMatchObject({
+      round: 2,
+      maxReviewRounds: 2,
+      remainingRounds: 0,
+      exhausted: true,
+      blockingFindingsCount: 1,
+    })
+
+    // Round 3 REJECT must fail-closed with REWORK_LIMIT_EXCEEDED and leave board untouched
+    const boardBefore = await fs.readFile(ws.boardPath, "utf8")
+    await expect(
+      dcosSubmitReview(
+        {
+          role: "yushitai",
+          actorId: "codex-reviewer",
+          taskId: "TASK-METER-1",
+          verdict: "REJECT",
+          reasonCodes: ["regression"],
+          findings: [{ file: "lib/a.ts", line: 22, severity: "high", issue: "infinite loop" }],
+        },
+        configWithLimit,
+      ),
+    ).rejects.toMatchObject({ code: "REWORK_LIMIT_EXCEEDED" })
+    expect(await fs.readFile(ws.boardPath, "utf8")).toBe(boardBefore)
+
+    // PASS is still permitted and transitions to needs_human (never auto-done)
+    const passRes = await dcosSubmitReview(
+      {
+        role: "yushitai",
+        actorId: "codex-reviewer",
+        taskId: "TASK-METER-1",
+        verdict: "PASS",
+        reasonCodes: [],
+        findings: [],
+        summary: "已修复，转人工终审",
+      },
+      configWithLimit,
+    )
+    expect(passRes.decision).toBe("allow")
+    expect(passRes.task.status).toBe("needs_human")
+  })
+
+  it("supports contextMode=thin on dcosListUnblockedTasks and dcosClaimTask without breaking CAS resourceHash", async () => {
+    const longBody = `首行目标摘要\n${"大段历史上下文说明\n".repeat(30)}`
+    const ws = await createTempWorkspace([
+      makeItem({
+        id: "TASK-THIN-MCP",
+        status: "open",
+        title: "Thin Context MCP Test",
+        body: longBody,
+        comments: [
+          { ts: "2026-12-14T09:00:00+08:00", role: "中书省", type: "汇报", body: "历史记录1" },
+          { ts: "2026-12-14T09:05:00+08:00", role: "中书省", type: "建议", body: "历史记录2" },
+        ],
+      }),
+    ])
+
+    const listed = await dcosListUnblockedTasks(
+      { role: "executor", actorId: "antigravity-worker", contextMode: "thin" },
+      ws.config,
+    )
+    expect(listed.contextMode).toBe("thin")
+    expect(listed.tasks).toHaveLength(1)
+    expect(listed.tasks[0]?.acceptanceCriteria).toBe("首行目标摘要")
+    expect(listed.tasks[0]?.contextIndex).toMatchObject({
+      schemaVersion: 1,
+      taskId: "TASK-THIN-MCP",
+      commentsCount: 2,
+    })
+
+    const claimed = await dcosClaimTask(
+      {
+        role: "executor",
+        actorId: "antigravity-worker",
+        taskId: "TASK-THIN-MCP",
+        expectedResourceHash: listed.tasks[0]?.resourceHash,
+        contextMode: "thin",
+      },
+      ws.config,
+    )
+    expect(claimed.decision).toBe("allow")
+    expect(claimed.contextMode).toBe("thin")
+    expect(claimed.task.body).toBe("首行目标摘要")
+    expect(claimed.task.comments).toHaveLength(1)
+    expect(claimed.contextIndex?.commentsCount).toBe(3)
+
+    // Persisted board retains full body and all 3 comments; CAS resourceHash matches persisted state
+    const reviewPass = await dcosSubmitReview(
+      {
+        role: "yushitai",
+        actorId: "codex-reviewer",
+        taskId: "TASK-THIN-MCP",
+        verdict: "PASS",
+        reasonCodes: [],
+        findings: [],
+        expectedResourceHash: claimed.resourceHash,
+      },
+      ws.config,
+    )
+    expect(reviewPass.decision).toBe("allow")
+    expect(reviewPass.task.status).toBe("needs_human")
+    expect(reviewPass.task.body).toBe(longBody)
+    expect(reviewPass.task.comments).toHaveLength(4)
+
+    // Invalid contextMode fails closed with INVALID_ARGUMENT
+    await expect(
+      dcosListUnblockedTasks(
+        { role: "executor", actorId: "antigravity-worker", contextMode: "invalid" },
+        ws.config,
+      ),
+    ).rejects.toMatchObject({ code: "INVALID_ARGUMENT" })
+  })
 })

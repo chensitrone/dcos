@@ -7,9 +7,12 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
+  AGENT_HARNESS_MODE_LABELS,
   AGENT_ROLE_LABELS,
   generateAgentConfigYaml,
   generateMcpConfigJson,
+  resolveAgentHarnessMode,
+  type AgentHarnessMode,
   type AgentRoleCategory,
   type RegisteredAgent,
 } from "@/lib/agent-hub-config"
@@ -31,6 +34,11 @@ const ROLE_OPTIONS: Array<{ value: AgentRoleCategory; label: string }> = [
   { value: "strategist", label: "参谋（strategist / 派发）" },
 ]
 
+const HARNESS_MODE_OPTIONS: Array<{ value: AgentHarnessMode; label: string }> = [
+  { value: "guided", label: "Guided（分步强约束 — 本地/中档模型默认）" },
+  { value: "thin", label: "Thin（极简文件索引 — 旗舰强模型）" },
+]
+
 export function AgentHubDrawer({
   open,
   agents,
@@ -44,6 +52,7 @@ export function AgentHubDrawer({
   const [name, setName] = useState("")
   const [customId, setCustomId] = useState("")
   const [role, setRole] = useState<AgentRoleCategory>("executor")
+  const [harnessMode, setHarnessMode] = useState<AgentHarnessMode>("guided")
   const [forceHold, setForceHold] = useState(true)
   const [description, setDescription] = useState("")
   const [submitting, setSubmitting] = useState(false)
@@ -76,6 +85,7 @@ export function AgentHubDrawer({
           ...(customId.trim() ? { id: customId.trim() } : {}),
           name: name.trim(),
           role,
+          harnessMode,
           forceHold,
           description: description.trim() || undefined,
         }),
@@ -99,6 +109,7 @@ export function AgentHubDrawer({
       setName("")
       setCustomId("")
       setDescription("")
+      setHarnessMode("guided")
       setForceHold(true)
       setShowAddForm(false)
       onToast(`已接入智能体：${json.agent?.name ?? name.trim()}`)
@@ -204,6 +215,19 @@ export function AgentHubDrawer({
                 </div>
               </div>
               <div className="space-y-1">
+                <label htmlFor="agent-hub-harness-mode" className="block font-medium">模型分层策略（Harness Mode）</label>
+                <select
+                  id="agent-hub-harness-mode"
+                  value={harnessMode}
+                  onChange={(e) => setHarnessMode(e.target.value as AgentHarnessMode)}
+                  className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+                >
+                  {HARNESS_MODE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
                 <label htmlFor="agent-hub-desc" className="block font-medium">职责说明（可选）</label>
                 <Input
                   id="agent-hub-desc"
@@ -246,6 +270,16 @@ export function AgentHubDrawer({
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Badge variant="secondary">{AGENT_ROLE_LABELS[agent.role]}</Badge>
+                      <Badge
+                        variant="outline"
+                        className={
+                          resolveAgentHarnessMode(agent.harnessMode) === "thin"
+                            ? "border-sky-300 bg-sky-50 text-sky-900"
+                            : "border-slate-300 bg-slate-50 text-slate-800"
+                        }
+                      >
+                        {AGENT_HARNESS_MODE_LABELS[resolveAgentHarnessMode(agent.harnessMode)]}
+                      </Badge>
                       <Badge
                         variant="outline"
                         className={
