@@ -3,6 +3,11 @@ import { promises as fs } from "node:fs"
 import path from "node:path"
 
 import { isReadyToClaim, toIsoSecondsBeijing } from "@/lib/court-board"
+import {
+  buildThinContextIndex,
+  type BridgeContextMode,
+  type ThinContextIndex,
+} from "@/lib/context-index"
 import { validateTransition } from "@/lib/court-board-state"
 import {
   appendBridgeHold,
@@ -41,6 +46,13 @@ import {
   REJECTION_REASON_OPTIONS,
   type RejectionReasonCode,
 } from "@/lib/review/rejection-taxonomy"
+import {
+  buildReworkMeter,
+  countPriorReturnRounds,
+  formatReworkMeterLine,
+  resolveMaxReviewRounds,
+  type ReworkMeterReading,
+} from "@/lib/review/rework-meter"
 import type {
   Comment,
   CourtBoardItem,
@@ -92,6 +104,7 @@ export type DcosBridgeErrorCode =
   | "HOLD_NOT_FOUND"
   | "HOLD_ALREADY_RESOLVED"
   | "HUMAN_APPROVAL_REQUIRED"
+  | "REWORK_LIMIT_EXCEEDED"
 
 export class DcosBridgeError extends Error {
   readonly code: DcosBridgeErrorCode
@@ -121,6 +134,8 @@ export interface DcosBridgeConfig {
   expectedInstanceId?: string
   sessionIdentityToken?: string
   revocationsPath?: string
+  maxReviewRounds?: number
+  defaultContextMode?: BridgeContextMode
   now?: () => Date
 }
 
@@ -142,6 +157,8 @@ export interface ResolvedBridgeConfig {
   expectedInstanceId?: string
   sessionIdentityToken?: string
   revocationsPath: string
+  maxReviewRounds: number
+  defaultContextMode: BridgeContextMode
   now: () => Date
 }
 
@@ -292,6 +309,10 @@ export function resolveBridgeConfig(config: DcosBridgeConfig = {}): ResolvedBrid
     expectedInstanceId,
     sessionIdentityToken,
     revocationsPath,
+    maxReviewRounds: resolveMaxReviewRounds(config.maxReviewRounds),
+    defaultContextMode:
+      config.defaultContextMode ??
+      (process.env.DCOS_HARNESS_MODE?.trim().toLowerCase() === "thin" ? "thin" : "full"),
     now: config.now ?? (() => new Date()),
   }
 }
@@ -642,12 +663,31 @@ export async function writeBoardItemsAtomic(
   }
 }
 
+function resolveRequestedContextMode(
+  raw: unknown,
+  fallback: BridgeContextMode,
+): BridgeContextMode {
+  if (raw === undefined || raw === null || raw === "") return fallback
+  if (raw === "thin" || raw === "full") return raw
+  throw new DcosBridgeError(
+    "INVALID_ARGUMENT",
+    `非法的 contextMode「${String(raw)}」；仅允许 thin 或 full。`,
+  )
+}
+
+function repoRelativeLabel(repoRoot: string, targetPath: string, fallback: string): string {
+  const rel = path.relative(repoRoot, targetPath)
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return fallback
+  return rel.replace(/\\/g, "/")
+}
+
 export interface ListUnblockedTasksInput {
   role?: unknown
   actorId?: unknown
   instanceId?: unknown
   identityToken?: unknown
   projectId?: unknown
+  contextMode?: unknown
 }
 
 export interface UnblockedTaskSummary {
@@ -664,14 +704,22 @@ export interface UnblockedTaskSummary {
   createdAt: string
   updatedAt: string
   resourceHash: string
+  contextIndex?: ThinContextIndex
 }
 
 export async function dcosListUnblockedTasks(
   input: ListUnblockedTasksInput,
   config: DcosBridgeConfig = {},
-): Promise<{ decision: "allow"; count: number; boardHash: string; tasks: UnblockedTaskSummary[] }> {
+): Promise<{
+  decision: "allow"
+  count: number
+  boardHash: string
+  contextMode: BridgeContextMode
+  tasks: UnblockedTaskSummary[]
+}> {
   const resolved = resolveBridgeConfig(config)
   await verifyBridgeActorContext(input, resolved, "dcos_list_unblocked_tasks")
+  const contextMode = resolveRequestedContextMode(input.contextMode, resolved.defaultContextMode)
   const projectFilter =
     input.projectId !== undefined && input.projectId !== null && input.projectId !== ""
       ? assertCleanString(input.projectId, "projectId", MAX_TASK_ID_LENGTH, "INVALID_ARGUMENT")
@@ -680,26 +728,56 @@ export async function dcosListUnblockedTasks(
   // Read-only zero-latency pass-through: no Hold queue, no write lock.
   const items = await readBoardItems(resolved.boardPath)
   const boardHash = computeBoardResourceHash(items)
+  const boardFileLabel = repoRelativeLabel(resolved.repoRoot, resolved.boardPath, "data/court_board.json")
+  const memoryInboxLabel = repoRelativeLabel(resolved.repoRoot, resolved.memoryInboxDir, "memory/inbox")
   const unblocked = items
     .filter((item) => isReadyToClaim(item, items) && !item.claimedBy)
     .filter((item) => !projectFilter || item.projectId === projectFilter)
-    .map((item): UnblockedTaskSummary => ({
-      id: item.id,
-      title: item.title,
-      projectId: item.projectId,
-      project: item.project,
-      convoyId: item.convoyId,
-      status: item.status,
-      toOfficialId: item.toOfficialId,
-      blockedBy: item.blockedBy ?? [],
-      acceptanceCriteria: item.body,
-      nextAction: item.nextAction,
-      createdAt: item.createdAt,
-      updatedAt: item.updatedAt,
-      resourceHash: computeTaskResourceHash(item),
-    }))
+    .map((item): UnblockedTaskSummary => {
+      if (contextMode === "thin") {
+        const contextIndex = buildThinContextIndex({
+          taskId: item.id,
+          projectId: item.projectId,
+          boardFile: boardFileLabel,
+          memoryInboxDir: memoryInboxLabel,
+          commentsCount: item.comments?.length ?? 0,
+          body: item.body,
+        })
+        return {
+          id: item.id,
+          title: item.title,
+          projectId: item.projectId,
+          project: item.project,
+          convoyId: item.convoyId,
+          status: item.status,
+          toOfficialId: item.toOfficialId,
+          blockedBy: item.blockedBy ?? [],
+          acceptanceCriteria: contextIndex.summaryExcerpt ?? "",
+          nextAction: item.nextAction,
+          createdAt: item.createdAt,
+          updatedAt: item.updatedAt,
+          resourceHash: computeTaskResourceHash(item),
+          contextIndex,
+        }
+      }
+      return {
+        id: item.id,
+        title: item.title,
+        projectId: item.projectId,
+        project: item.project,
+        convoyId: item.convoyId,
+        status: item.status,
+        toOfficialId: item.toOfficialId,
+        blockedBy: item.blockedBy ?? [],
+        acceptanceCriteria: item.body,
+        nextAction: item.nextAction,
+        createdAt: item.createdAt,
+        updatedAt: item.updatedAt,
+        resourceHash: computeTaskResourceHash(item),
+      }
+    })
 
-  return { decision: "allow", count: unblocked.length, boardHash, tasks: unblocked }
+  return { decision: "allow", count: unblocked.length, boardHash, contextMode, tasks: unblocked }
 }
 
 export interface ClaimTaskInput {
@@ -709,6 +787,7 @@ export interface ClaimTaskInput {
   identityToken?: unknown
   taskId?: unknown
   expectedResourceHash?: unknown
+  contextMode?: unknown
 }
 
 export interface ClaimTaskResult {
@@ -721,6 +800,9 @@ export interface ClaimTaskResult {
   claimedAt: string
   resourceHash: string
   boardHash?: string
+  meter?: ReworkMeterReading
+  contextMode?: BridgeContextMode
+  contextIndex?: ThinContextIndex
 }
 
 export async function dcosClaimTask(
@@ -740,6 +822,7 @@ export async function dcosClaimTask(
   }
 
   const taskId = assertCleanString(input.taskId, "taskId", MAX_TASK_ID_LENGTH, "INVALID_ARGUMENT")
+  const contextMode = resolveRequestedContextMode(input.contextMode, resolved.defaultContextMode)
 
   return withFileLock(resolved.boardPath, async () => {
     const items = await readBoardItems(resolved.boardPath)
@@ -829,13 +912,50 @@ export async function dcosClaimTask(
     const nextItems = items.map((item, idx) => (idx === index ? updated : item))
     await writeBoardItemsAtomic(resolved.boardPath, nextItems, resolved.backupDir)
 
+    const meter = buildReworkMeter({
+      item: updated,
+      now: resolved.now(),
+      maxReviewRounds: resolved.maxReviewRounds,
+    })
+
+    const resourceHash = computeTaskResourceHash(updated)
+    const boardHash = computeBoardResourceHash(nextItems)
+
+    if (contextMode === "thin") {
+      const contextIndex = buildThinContextIndex({
+        taskId: updated.id,
+        projectId: updated.projectId,
+        boardFile: repoRelativeLabel(resolved.repoRoot, resolved.boardPath, "data/court_board.json"),
+        memoryInboxDir: repoRelativeLabel(resolved.repoRoot, resolved.memoryInboxDir, "memory/inbox"),
+        commentsCount: updated.comments?.length ?? 0,
+        body: updated.body,
+      })
+      return {
+        decision: "allow",
+        task: {
+          ...updated,
+          body: contextIndex.summaryExcerpt ?? "",
+          comments: updated.comments ? updated.comments.slice(-1) : [],
+        },
+        claimedBy: actor.actorId,
+        claimedAt: ts,
+        resourceHash,
+        boardHash,
+        meter,
+        contextMode: "thin",
+        contextIndex,
+      }
+    }
+
     return {
       decision: "allow",
       task: updated,
       claimedBy: actor.actorId,
       claimedAt: ts,
-      resourceHash: computeTaskResourceHash(updated),
-      boardHash: computeBoardResourceHash(nextItems),
+      resourceHash,
+      boardHash,
+      meter,
+      contextMode: "full",
     }
   })
 }
@@ -1207,6 +1327,7 @@ export function validateReviewPayload(input: {
 function buildReviewCommentBody(
   reviewerId: string,
   payload: ValidatedReviewPayload,
+  meter?: ReworkMeterReading,
 ): string {
   const lines: string[] = []
   if (payload.verdict === "PASS") {
@@ -1227,6 +1348,9 @@ function buildReviewCommentBody(
         : "存在未通过验收的问题")
     lines.push(formatRejectionReason(primaryCode, detail))
     lines.push(`驳回编码：${payload.reasonCodes.join(", ")}`)
+    if (meter) {
+      lines.push(formatReworkMeterLine(meter))
+    }
   }
 
   if (payload.findings.length > 0) {
@@ -1251,6 +1375,7 @@ export interface SubmitReviewResult {
   requiresHumanConfirmation: true
   resourceHash: string
   boardHash?: string
+  meter?: ReworkMeterReading
 }
 
 export async function dcosSubmitReview(
@@ -1309,12 +1434,28 @@ export async function dcosSubmitReview(
       )
     }
 
-    const ts = toIsoSecondsBeijing(resolved.now())
+    const priorReturnRounds = countPriorReturnRounds(current.comments)
+    if (payload.verdict === "REJECT" && priorReturnRounds >= resolved.maxReviewRounds) {
+      throw new DcosBridgeError(
+        "REWORK_LIMIT_EXCEEDED",
+        `工单「${taskId}」已达到最大审校返工轮次上限（${priorReturnRounds}/${resolved.maxReviewRounds}），禁止继续 REJECT 打回返工，请升级人工接管处置。`,
+      )
+    }
+
+    const nowDate = resolved.now()
+    const ts = toIsoSecondsBeijing(nowDate)
+    const meter = buildReworkMeter({
+      item: current,
+      now: nowDate,
+      maxReviewRounds: resolved.maxReviewRounds,
+      roundOverride: payload.verdict === "REJECT" ? priorReturnRounds + 1 : priorReturnRounds,
+      findings: payload.findings,
+    })
     const comment: Comment = {
       ts,
       role: "御史台",
       type: "审核",
-      body: buildReviewCommentBody(reviewerId, payload),
+      body: buildReviewCommentBody(reviewerId, payload, meter),
       verdict: payload.verdict === "PASS" ? "通过" : "打回",
     }
 
@@ -1394,6 +1535,7 @@ export async function dcosSubmitReview(
           review,
           requiresHumanConfirmation: true,
           resourceHash: currentHash,
+          meter,
         }
       }
     }
@@ -1420,6 +1562,7 @@ export async function dcosSubmitReview(
       requiresHumanConfirmation: true,
       resourceHash: computeTaskResourceHash(updated),
       boardHash: computeBoardResourceHash(nextItems),
+      meter,
     }
   })
 }
