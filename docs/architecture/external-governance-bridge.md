@@ -194,3 +194,5 @@ Every signed `Release` credential MUST bind all of the following fields:
   - TypeScript: [`examples/external-governance-bridge/reference-adapter/`](../../examples/external-governance-bridge/reference-adapter/)
   - Python 3 (stdlib): [`examples/external-governance-bridge/ops-runner-python/`](../../examples/external-governance-bridge/ops-runner-python/)
   - Go (stdlib): [`examples/external-governance-bridge/dcos-bridge-go/`](../../examples/external-governance-bridge/dcos-bridge-go/)
+- Integration guides:
+  - FreeHand / Minimalist Executor Write Gate: [`examples/external-governance-bridge/freehand-gate/README.md`](../../examples/external-governance-bridge/freehand-gate/README.md)
