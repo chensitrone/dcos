@@ -124,7 +124,7 @@ describe("L3 maxReviewRounds rework circuit breaker", () => {
     return { service, boardStore }
   }
 
-  it("allows returnHandoff while prior return rounds are below maxReviewRounds", async () => {
+  it("allows returnHandoff while prior return rounds are below maxReviewRounds and attaches meter telemetry", async () => {
     const { service, boardStore } = setupService(1, 2)
     const res = await service.returnHandoff({
       taskId: "TASK-REWORK-1",
@@ -134,6 +134,21 @@ describe("L3 maxReviewRounds rework circuit breaker", () => {
     expect(res.reused).toBe(false)
     expect(res.item.status).toBe("in_progress")
     expect((await boardStore.read())[0]?.status).toBe("in_progress")
+    expect(res.meter).toMatchObject({
+      round: 2,
+      maxReviewRounds: 2,
+      remainingRounds: 0,
+      exhausted: true,
+    })
+    const latestComment = res.item.comments?.at(-1)?.body ?? ""
+    expect(latestComment).toContain("[Meter] round=2/2")
+
+    const publicState = await service.getPublicReviewState("TASK-REWORK-1")
+    expect(publicState.reworkMeter).toMatchObject({
+      round: 2,
+      maxReviewRounds: 2,
+      exhausted: true,
+    })
   })
 
   it("blocks returnHandoff with 409 review-max-rounds-exceeded once limit is reached, while allowing escalateHandoff", async () => {

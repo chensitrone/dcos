@@ -14,6 +14,14 @@ import {
   FIRST_DOCUMENT_PATHS,
   type DocumentVerificationInput,
 } from "@/lib/review/document-verification"
+import {
+  buildReworkMeter,
+  countPriorReturnRounds,
+  DEFAULT_MAX_REVIEW_ROUNDS,
+  formatReworkMeterLine,
+  resolveMaxReviewRounds,
+  type ReworkMeterReading,
+} from "@/lib/review/rework-meter"
 import type {
   PublicReviewState,
   ReviewHandoff,
@@ -27,18 +35,7 @@ const FULL_HASH = /^[0-9a-f]{40}$/i
 const MAX_REPORT_BODY_LENGTH = 10_000
 const MAX_REASON_LENGTH = 2_000
 const FORBIDDEN_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\uFFFD]/
-export const DEFAULT_MAX_REVIEW_ROUNDS = 3
-
-function resolveMaxReviewRounds(configured?: number): number {
-  if (typeof configured === "number" && Number.isInteger(configured) && configured >= 1) {
-    return configured
-  }
-  const fromEnv = Number.parseInt(process.env.DCOS_MAX_REVIEW_ROUNDS ?? "", 10)
-  if (Number.isInteger(fromEnv) && fromEnv >= 1) {
-    return fromEnv
-  }
-  return DEFAULT_MAX_REVIEW_ROUNDS
-}
+export { DEFAULT_MAX_REVIEW_ROUNDS }
 
 export class ReviewHandoffServiceError extends Error {
   constructor(
@@ -100,7 +97,7 @@ export type ReviewHandoffService = {
     taskId: string
     snapshotId: string
     reason: string
-  }): Promise<{ item: CourtBoardItem; reused: boolean }>
+  }): Promise<{ item: CourtBoardItem; reused: boolean; meter?: ReworkMeterReading }>
   escalateHandoff(input: {
     taskId: string
     snapshotId: string
@@ -200,13 +197,24 @@ export function createReviewHandoffService(deps: ReviewHandoffDeps): ReviewHando
     try { assertFirstDocumentBinding(context, items) }
     catch (error) { serviceError("review-context-invalid", 409, error instanceof Error ? error.message : "文档批准绑定已变化。") }
   }
-  function dispositionComment(verdict: "打回" | "升级", snapshotId: string, reason: string, action: string): Comment {
+  function dispositionComment(
+    verdict: "打回" | "升级",
+    snapshotId: string,
+    reason: string,
+    action: string,
+    meter?: ReworkMeterReading,
+  ): Comment {
     return {
       ts: toIsoSecondsBeijing(deps.now()),
       role: "中书省/操作员",
       type: "审核",
       verdict,
-      body: `【处置·${action}】\n快照：${snapshotId}\n原因：${reason}`,
+      body: [
+        `【处置·${action}】`,
+        `快照：${snapshotId}`,
+        `原因：${reason}`,
+        ...(meter ? [formatReworkMeterLine(meter)] : []),
+      ].join("\n"),
     }
   }
 
@@ -485,7 +493,19 @@ export function createReviewHandoffService(deps: ReviewHandoffDeps): ReviewHando
     async returnHandoff({ taskId, snapshotId, reason }) {
       validateReason(reason)
       const existing = await existingDisposition(taskId, snapshotId, "returned", "in_progress")
-      if (existing) return existing
+      if (existing) {
+        const storedHandoff = await deps.handoffStore.getHandoff(snapshotId)
+        const latestVerdict = storedHandoff?.attempts[storedHandoff.attempts.length - 1]?.verdict ?? null
+        return {
+          ...existing,
+          meter: buildReworkMeter({
+            item: existing.item,
+            now: deps.now(),
+            maxReviewRounds: deps.maxReviewRounds,
+            verdict: latestVerdict,
+          }),
+        }
+      }
       const { handoff, item } = await loadDispositionTarget(taskId, snapshotId)
       const latest = handoff.attempts[handoff.attempts.length - 1]
       if (!latest || latest.status !== "completed" || !latest.verdict) {
@@ -495,9 +515,7 @@ export function createReviewHandoffService(deps: ReviewHandoffDeps): ReviewHando
         serviceError("review-disposition-invalid", 409, `只有 needs-revision/rejected 可以打回返工，当前为 ${latest.verdict.verdict}。`)
       }
       const maxRounds = resolveMaxReviewRounds(deps.maxReviewRounds)
-      const priorReturnRounds = (item.comments ?? []).filter(
-        (c) => c.type === "审核" && c.verdict === "打回",
-      ).length
+      const priorReturnRounds = countPriorReturnRounds(item.comments)
       if (priorReturnRounds >= maxRounds) {
         serviceError(
           "review-max-rounds-exceeded",
@@ -505,14 +523,21 @@ export function createReviewHandoffService(deps: ReviewHandoffDeps): ReviewHando
           `工单 ${taskId} 已达到最大审校返工轮次上限（${priorReturnRounds}/${maxRounds}），禁止继续打回返工，请通过 escalateHandoff 升级中书令人工处置。`,
         )
       }
-      const comment = dispositionComment("打回", snapshotId, reason, "打回返工")
+      const meter = buildReworkMeter({
+        item,
+        now: deps.now(),
+        maxReviewRounds: maxRounds,
+        roundOverride: priorReturnRounds + 1,
+        verdict: latest.verdict,
+      })
+      const comment = dispositionComment("打回", snapshotId, reason, "打回返工", meter)
       const outcome = await applyDisposition(taskId, comment, "in_progress")
       await deps.handoffStore.updateHandoff(snapshotId, (current) => ({
         next: { ...current, status: "returned", returnedAt: toIsoSecondsBeijing(deps.now()) },
         result: undefined,
       }))
       await deps.handoffStore.deactivateContext(handoff.snapshot.sessionId)
-      return { item: outcome.item, reused: false }
+      return { item: outcome.item, reused: false, meter }
     },
 
     async escalateHandoff({ taskId, snapshotId, reason }) {
@@ -622,6 +647,19 @@ export function createReviewHandoffService(deps: ReviewHandoffDeps): ReviewHando
           }
         }
         const latestAttempt = handoff.attempts[handoff.attempts.length - 1]
+        const boardItem = typeof deps.boardStore?.read === "function"
+          ? await deps.boardStore.read()
+              .then((items) => items.find((candidate) => candidate.id === taskId) ?? null)
+              .catch(() => null)
+          : null
+        const reworkMeter = boardItem
+          ? buildReworkMeter({
+              item: boardItem,
+              now: deps.now(),
+              maxReviewRounds: deps.maxReviewRounds,
+              verdict: latestAttempt?.verdict ?? null,
+            })
+          : undefined
         return {
           taskId,
           snapshotId: handoff.snapshot.snapshotId,
@@ -650,6 +688,7 @@ export function createReviewHandoffService(deps: ReviewHandoffDeps): ReviewHando
                 ...(typeof latestAttempt.cleanupUnconfirmed === "boolean" ? { cleanupUnconfirmed: latestAttempt.cleanupUnconfirmed } : {}),
               }
             : null,
+          ...(reworkMeter ? { reworkMeter } : {}),
         }
       } catch {
         serviceError("review-store-unavailable", 500, "交审状态服务不可用。")

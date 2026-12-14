@@ -1,3 +1,5 @@
+import type { ReworkMeterReading } from "@/lib/review/rework-meter"
+
 export type ReviewVerdictName = "approved" | "needs-revision" | "rejected" | "escalated"
 export type ReviewHandoffStatus = "ready" | "submitted" | "returned" | "escalated" | "completed"
 export type ReviewAttemptStatus = "running" | "failed" | "stale" | "completed"
@@ -155,4 +157,5 @@ export type PublicReviewState = {
   handoffStatus: ReviewHandoffStatus | null
   latestVerdict: ReviewVerdict | null
   latestAttempt: PublicReviewAttempt | null
+  reworkMeter?: ReworkMeterReading
 }
